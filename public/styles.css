@@ -565,6 +565,8 @@ tbody tr:hover td.input-col {
 .required { color: var(--danger); margin-left: 1px; }
 .cond-label { font-weight: 400; color: var(--text-muted); font-size: 10px; }
 .field-hint { font-size: 10px; color: var(--text-muted); }
+.expires-hint { color: var(--warn); line-height: 1.4; }
+.expires-hint:empty { display: none; }
 .form-group input {
   padding: 8px 10px;
   border: 1.5px solid var(--border);

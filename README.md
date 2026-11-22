@@ -30,6 +30,8 @@
 
 - 受け取った株主優待（券・ポイントなど）の有効期限と残り日数を一覧表示。期限切れ・7日以内・30日以内で色分けして強調
 - 銘柄ごとに前回のメモ・種類をテンプレートとして記憶し、次回登録時に自動入力
+- 有効期限も前回の登録から予想して自動入力（直近 2 回の期限が約半年離れていれば半年後、それ以外は 1 年後。過去の日付なら今日以降まで進める）。予想した日付には案内が出るので、券面と違えば直す。期限を公開している外部サイトがないため予想方式にしている（`src/benefit-expiry.js`）
+- 優待を削除（使用済み）しても期限の履歴は残り、次回の予想に使われる
 - 保有株数に応じた優待内容を Yahoo!ファイナンスの優待ページから取得してメモに入れられる
 
 ### ウォッチ
@@ -137,7 +139,7 @@ Zero-cost-stock/
 | `waiting_stocks` | 恩株待ち |
 | `achieved_stocks` | 恩株化 |
 | `benefit_expirations` | 優待期限 |
-| `benefit_templates` | 優待メモのテンプレート（銘柄ごと） |
+| `benefit_templates` | 優待メモのテンプレートと直近 2 回の有効期限（銘柄ごと） |
 | `watchlist` | ウォッチ |
 | `onkabu_notify_state` | LINE 通知用：銘柄ごとの前回チェック結果と最終通知日時 |
 | `d1_migrations` | 適用済みマイグレーションの記録（wrangler が自動作成） |
@@ -156,7 +158,7 @@ Zero-cost-stock/
 | PUT / DELETE | `/api/achieved-stocks/:id` | 恩株化の更新・削除 |
 | GET / POST | `/api/benefits` | 優待期限の一覧・追加 |
 | PUT / DELETE | `/api/benefits/:id` | 優待期限の更新・削除 |
-| GET | `/api/benefit-templates/:code` | 銘柄の優待メモテンプレート |
+| GET | `/api/benefit-templates/:code` | 銘柄の優待メモテンプレートと、予想した次の有効期限（`suggested_expires_at`） |
 | GET / POST | `/api/watchlist` | ウォッチの一覧・追加 |
 | PUT / DELETE | `/api/watchlist/:id` | ウォッチの更新・削除 |
 | GET | `/api/stock-data/:code` | 終値・会社名・利回り・配当予想を取得 |

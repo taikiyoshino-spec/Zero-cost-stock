@@ -6,6 +6,7 @@
 
 import { runOnkabuCheck, sendLine } from './onkabu-notify.js';
 import { tseClosedReason } from './market-calendar.js';
+import { updateHistory, predictNextExpiry, todayJst } from './benefit-expiry.js';
 
 const BROWSER_HEADERS = {
   'User-Agent':
@@ -656,6 +657,22 @@ async function handleApi(request, env, path) {
 
   // ── 優待期限 CRUD ─────────────────────────────────────────────────────────────
 
+  // 銘柄ごとのテンプレート（メモ・タグ・過去の期限）を保存する。
+  // addDate を期限の履歴に加え、removeDate（修正前の期限）があれば履歴から除く。
+  async function saveBenefitTemplate(code, memo, tag, addDate = null, removeDate = null) {
+    const cur = await env.DB.prepare(
+      'SELECT last_expires_at, prev_expires_at FROM benefit_templates WHERE code = ?'
+    ).bind(code).first();
+    const h = updateHistory(cur?.last_expires_at, cur?.prev_expires_at, addDate, removeDate);
+    await env.DB.prepare(`
+      INSERT INTO benefit_templates (code, memo, tag, last_expires_at, prev_expires_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(code) DO UPDATE SET memo = excluded.memo, tag = excluded.tag,
+        last_expires_at = excluded.last_expires_at, prev_expires_at = excluded.prev_expires_at,
+        updated_at = datetime('now')
+    `).bind(code, memo, tag, h.last, h.prev).run();
+  }
+
   // GET /api/benefits
   if (path === '/api/benefits' && method === 'GET') {
     const { results } = await env.DB.prepare(
@@ -672,11 +689,7 @@ async function handleApi(request, env, path) {
     await env.DB.prepare(
       'INSERT INTO benefit_expirations (code, company_name, memo, tag, shares, expires_at) VALUES (?, ?, ?, ?, ?, ?)'
     ).bind(code, company_name, memo, tag, shares, expires_at).run();
-    await env.DB.prepare(`
-      INSERT INTO benefit_templates (code, memo, tag)
-      VALUES (?, ?, ?)
-      ON CONFLICT(code) DO UPDATE SET memo = excluded.memo, tag = excluded.tag, updated_at = datetime('now')
-    `).bind(code, memo, tag).run();
+    await saveBenefitTemplate(code, memo, tag, expires_at);
     return json({ success: true });
   }
 
@@ -686,18 +699,16 @@ async function handleApi(request, env, path) {
     const id = benefitUpdateMatch[1];
     const { company_name = '', memo = '', tag = '', shares = 0, expires_at } = await request.json();
     if (!expires_at) return err('有効期限は必須です');
+    const before = await env.DB.prepare('SELECT code, expires_at FROM benefit_expirations WHERE id = ?').bind(id).first();
     await env.DB.prepare(`
       UPDATE benefit_expirations
       SET company_name = ?, memo = ?, tag = ?, shares = ?, expires_at = ?, updated_at = datetime('now')
       WHERE id = ?
     `).bind(company_name, memo, tag, shares, expires_at, id).run();
-    const row = await env.DB.prepare('SELECT code FROM benefit_expirations WHERE id = ?').bind(id).first();
-    if (row) {
-      await env.DB.prepare(`
-        INSERT INTO benefit_templates (code, memo, tag)
-        VALUES (?, ?, ?)
-        ON CONFLICT(code) DO UPDATE SET memo = excluded.memo, tag = excluded.tag, updated_at = datetime('now')
-      `).bind(row.code, memo, tag).run();
+    if (before) {
+      // 期限を直したときは、修正前の日付を履歴から外す（入力ミスで予想がずれないように）
+      const changed = before.expires_at !== expires_at;
+      await saveBenefitTemplate(before.code, memo, tag, expires_at, changed ? before.expires_at : null);
     }
     return json({ success: true });
   }
@@ -707,13 +718,8 @@ async function handleApi(request, env, path) {
   if (benefitDeleteMatch && method === 'DELETE') {
     const id = benefitDeleteMatch[1];
     const row = await env.DB.prepare('SELECT * FROM benefit_expirations WHERE id = ?').bind(id).first();
-    if (row) {
-      await env.DB.prepare(`
-        INSERT INTO benefit_templates (code, memo, tag)
-        VALUES (?, ?, ?)
-        ON CONFLICT(code) DO UPDATE SET memo = excluded.memo, tag = excluded.tag, updated_at = datetime('now')
-      `).bind(row.code, row.memo, row.tag).run();
-    }
+    // 使用済みで削除しても、期限の履歴は残して次回の予想に使う
+    if (row) await saveBenefitTemplate(row.code, row.memo, row.tag, row.expires_at);
     await env.DB.prepare('DELETE FROM benefit_expirations WHERE id = ?').bind(id).run();
     return json({ success: true });
   }
@@ -721,8 +727,14 @@ async function handleApi(request, env, path) {
   // GET /api/benefit-templates/:code
   const benefitTmplMatch = path.match(/^\/api\/benefit-templates\/(\d{4})$/);
   if (benefitTmplMatch && method === 'GET') {
-    const row = await env.DB.prepare('SELECT memo, tag FROM benefit_templates WHERE code = ?').bind(benefitTmplMatch[1]).first();
-    return json(row ?? null);
+    const row = await env.DB.prepare(
+      'SELECT memo, tag, last_expires_at, prev_expires_at FROM benefit_templates WHERE code = ?'
+    ).bind(benefitTmplMatch[1]).first();
+    if (!row) return json(null);
+    return json({
+      ...row,
+      suggested_expires_at: predictNextExpiry(row.last_expires_at, row.prev_expires_at, todayJst()),
+    });
   }
 
   // GET /api/incentive-info/:code?shares=N

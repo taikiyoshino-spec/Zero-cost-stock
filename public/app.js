@@ -1338,8 +1338,17 @@ async function prefillBenefitTemplate(code) {
     if (!tmpl) return;
     if (!$('bFieldMemo').value) $('bFieldMemo').value = tmpl.memo || '';
     if (!$('bFieldTag').value)  $('bFieldTag').value  = tmpl.tag  || '';
+    // 前回の期限から予想した日付を入れる（新規登録で、まだ期限が空のときだけ）
+    if (!editingBId && !$('bFieldExpires').value && tmpl.suggested_expires_at) {
+      $('bFieldExpires').value = tmpl.suggested_expires_at;
+      $('bExpiresHint').textContent =
+        `前回の期限（${tmpl.last_expires_at}）から予想しました。券面の日付と違えば直してください`;
+    }
   } catch {}
 }
+
+// 期限を手で変えたら「予想しました」の案内を消す
+$('bFieldExpires').addEventListener('input', () => { $('bExpiresHint').textContent = ''; });
 
 async function autoFillIncentiveMemo(code, shares) {
   if ($('bFieldMemo').value) return; // 既に内容があれば上書きしない
@@ -1363,6 +1372,7 @@ function openBenefitModal(benefit = null, prefill = null) {
   $('bFieldMemo').value    = benefit?.memo ?? '';
   $('bFieldShares').value  = benefit?.shares || prefill?.shares || '';
   $('bFieldExpires').value = benefit?.expires_at ?? '';
+  $('bExpiresHint').textContent = '';
   $('bCompanyHint').textContent = benefit?.company_name ?? prefill?.company_name ?? '';
   benefitModal.classList.add('open');
   // 他の株エントリからプリフィルした場合、テンプレート→優待情報を順番に読み込む
@@ -1382,6 +1392,7 @@ function closeBenefitModal() {
   benefitModal.classList.remove('open');
   benefitForm.reset();
   $('bCompanyHint').textContent = '';
+  $('bExpiresHint').textContent = '';
   editingBId = null;
 }
 
