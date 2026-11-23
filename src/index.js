@@ -7,6 +7,10 @@
 import { runOnkabuCheck, sendLine } from './onkabu-notify.js';
 import { tseClosedReason } from './market-calendar.js';
 import { updateHistory, predictNextExpiry, todayJst } from './benefit-expiry.js';
+import { runBenefitCheck, upcomingBenefits, buildBenefitSection } from './benefit-notify.js';
+
+// 優待期限チェックの cron（毎日 8:00 JST）。wrangler.toml の [triggers] と合わせること
+const BENEFIT_CRON = '0 23 * * *';
 
 const BROWSER_HEADERS = {
   'User-Agent':
@@ -803,7 +807,14 @@ async function handleApi(request, env, path) {
   // POST /api/notify/test（LINE にテスト通知を送る）
   if (path === '/api/notify/test' && method === 'POST') {
     try {
-      await sendLine(env, '恩株管理ツールからのテスト通知です。\nこのメッセージが届いていれば、恩株売値に到達したときの通知も届きます。');
+      const lines = ['恩株管理ツールからのテスト通知です。',
+        'このメッセージが届いていれば、恩株売値の到達と優待期限の通知も届きます。'];
+      const soon = await upcomingBenefits(env);
+      lines.push('', soon.length
+        ? `▼ 30日以内に期限が来る優待（${soon.length}件）`
+        : '30日以内に期限が来る優待はありません。');
+      lines.push(...buildBenefitSection(soon));
+      await sendLine(env, lines.join('\n'));
       return json({ ok: true });
     } catch (e) {
       return err(e.message, 500);
@@ -1012,8 +1023,18 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  // Cron Trigger（wrangler.toml の [triggers]）：取引時間中 30 分ごとに恩株売値の到達を確認
+  // Cron Trigger（wrangler.toml の [triggers]）
+  // - 毎日 8:00 JST：優待の期限が近いものを通知（土日祝も実行）
+  // - 取引時間中 30 分ごと：恩株売値の到達を確認
   async scheduled(event, env, ctx) {
+    if (event.cron === BENEFIT_CRON) {
+      ctx.waitUntil(
+        runBenefitCheck(env, new Date(event.scheduledTime))
+          .then(r => console.log('benefit-check', JSON.stringify(r)))
+          .catch(e => console.error('benefit-check failed', e)),
+      );
+      return;
+    }
     // 東証の休業日（祝日・年末年始）は株価が動かないので何もしない（土日は cron 側で除外済み）
     const closed = tseClosedReason(new Date(event.scheduledTime));
     if (closed) {

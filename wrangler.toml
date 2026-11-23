@@ -20,6 +20,8 @@ migrations_dir = "migrations"
 # LINE 通知に載せるアプリの URL
 APP_URL = "https://zero-cost-stock.zero-cost-stock.workers.dev"
 
-# 恩株売値の到達チェック：平日 9:00〜15:30（日本時間）に 30 分ごと。cron は UTC で書く
+# cron は UTC で書く
+# - 恩株売値の到達チェック：平日 9:00〜15:30（日本時間）に 30 分ごと
+# - 優待期限の通知：毎日 8:00（日本時間）。src/index.js の BENEFIT_CRON と同じ文字列にすること
 [triggers]
-crons = ["*/30 0-6 * * 1-5"]
+crons = ["*/30 0-6 * * 1-5", "0 23 * * *"]
