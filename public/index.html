@@ -35,14 +35,12 @@
 
   <!-- タブナビ -->
   <nav class="tab-nav" id="tabNav">
-    <button class="tab-btn active" data-tab="purchase" data-section="onkabu">購入検討</button>
-    <button class="tab-btn" data-tab="waiting" data-section="onkabu">恩株待ち</button>
-    <button class="tab-btn" data-tab="achieved" data-section="onkabu">恩株化</button>
-    <button class="tab-btn hidden" data-tab="benefit" data-section="yuutai">優待期限</button>
-    <button class="tab-btn hidden" data-tab="all" data-section="watch">全て<span class="tab-count" id="tabCount-all"></span></button>
-    <button class="tab-btn hidden" data-tab="month2" data-section="watch">前々月<span class="tab-count" id="tabCount-month2"></span></button>
-    <button class="tab-btn hidden" data-tab="month1" data-section="watch">前月<span class="tab-count" id="tabCount-month1"></span></button>
-    <button class="tab-btn hidden" data-tab="month0" data-section="watch">当月<span class="tab-count" id="tabCount-month0"></span></button>
+    <button class="tab-btn active" data-tab="purchase" data-section="consider">恩株</button>
+    <button class="tab-btn" data-tab="watch" data-section="consider">権利月</button>
+    <button class="tab-btn hidden" data-tab="all" data-section="assets">全て</button>
+    <button class="tab-btn hidden" data-tab="waiting" data-section="assets">恩株待ち</button>
+    <button class="tab-btn hidden" data-tab="achieved" data-section="assets">恩株化</button>
+    <button class="tab-btn hidden" data-tab="income" data-section="assets">配当・優待</button>
   </nav>
 
   <!-- 最終更新時刻 -->
@@ -177,9 +175,8 @@
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label>現在保有口座 <span class="cond-label">（保有している場合）</span></label>
-            <div id="pLotsContainer"></div>
-            <button type="button" id="pAddLotBtn">＋ 口座を追加</button>
+            <label>今持っている株 <span class="cond-label">（資産から自動で読みます）</span></label>
+            <div class="holding-info" id="pHoldingInfo">—</div>
           </div>
         </div>
         <div class="form-row">
@@ -195,76 +192,6 @@
         <div class="form-actions">
           <button type="button" class="btn-cancel" id="cancelBtn">キャンセル</button>
           <button type="submit" class="btn-save" id="saveBtn">保存</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ══ 恩株待ち モーダル ══ -->
-  <div class="modal-overlay" id="waitingModal" role="dialog" aria-modal="true" aria-labelledby="waitingModalTitle">
-    <div class="modal-box">
-      <h2 class="modal-title" id="waitingModalTitle">恩株待ち 銘柄追加</h2>
-      <form id="waitingForm" novalidate>
-        <input type="hidden" id="wFieldId">
-        <div class="form-row">
-          <div class="form-group">
-            <label for="wFieldCode">証券コード <span class="required">*</span></label>
-            <input type="text" id="wFieldCode" maxlength="4" pattern="\d{4}"
-                   placeholder="例: 9979" inputmode="numeric" required>
-            <span class="field-hint">4桁の日本株コード</span>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="wFieldOnKabu">恩株数 <span class="required">*</span></label>
-            <input type="number" id="wFieldOnKabu" min="0" step="100" placeholder="例: 100" required>
-            <span class="field-hint">恩株後に保有する株数</span>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>保有口座 <span class="required">*</span></label>
-            <div id="wLotsContainer"></div>
-            <button type="button" id="wAddLotBtn">＋ 口座を追加</button>
-          </div>
-        </div>
-        <div class="form-actions">
-          <button type="button" class="btn-cancel" id="wCancelBtn">キャンセル</button>
-          <button type="submit" class="btn-save" id="wSaveBtn">保存</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ══ 恩株化 モーダル ══ -->
-  <div class="modal-overlay" id="achievedModal" role="dialog" aria-modal="true" aria-labelledby="achievedModalTitle">
-    <div class="modal-box">
-      <h2 class="modal-title" id="achievedModalTitle">恩株化 銘柄追加</h2>
-      <form id="achievedForm" novalidate>
-        <input type="hidden" id="aFieldId">
-        <div class="form-row">
-          <div class="form-group">
-            <label for="aFieldCode">証券コード <span class="required">*</span></label>
-            <input type="text" id="aFieldCode" maxlength="4" pattern="\d{4}"
-                   placeholder="例: 7203" inputmode="numeric" required>
-            <span class="field-hint">4桁の日本株コード</span>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label for="aFieldShares">保有数 <span class="required">*</span></label>
-            <input type="number" id="aFieldShares" min="0" step="100" placeholder="例: 100" required>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="form-group">
-            <label>口座種別</label>
-            <button type="button" class="lot-nisa-chip" id="aIsNisaBtn" data-nisa="1">NISA</button>
-          </div>
-        </div>
-        <div class="form-actions">
-          <button type="button" class="btn-cancel" id="aCancelBtn">キャンセル</button>
-          <button type="submit" class="btn-save" id="aSaveBtn">保存</button>
         </div>
       </form>
     </div>
@@ -328,6 +255,29 @@
     </main>
   </div>
 
+  <!-- ══ 資産：配当・優待タブ ══ -->
+  <div id="tab-income" class="tab-panel hidden">
+    <main class="main-content">
+      <div class="table-wrapper">
+        <table id="incomeTable">
+          <thead>
+            <tr>
+              <th class="th-code">コード</th>
+              <th class="th-name">会社名</th>
+              <th class="th-num">損益</th>
+              <th class="th-months">権利月<span class="month-legend"><span class="legend-line">🟢配当</span><span class="legend-line">⚪優待</span></span></th>
+              <th class="th-num desktop-only">評価額</th>
+              <th class="th-num desktop-only">株価</th>
+              <th class="th-num desktop-only input-col">保有数</th>
+              <th class="th-num desktop-only input-col">取得平均単価</th>
+            </tr>
+          </thead>
+          <tbody id="incomeTableBody"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
   <!-- ══ 資産（保有株）モーダル ══ -->
   <div class="modal-overlay" id="holdingModal" role="dialog" aria-modal="true" aria-labelledby="holdingModalTitle">
     <div class="modal-box">
@@ -343,14 +293,58 @@
         </div>
         <div class="form-row two-col">
           <div class="form-group">
-            <label for="hFieldShares">保有数 <span class="required">*</span></label>
-            <input type="number" id="hFieldShares" min="1" step="1" placeholder="例: 100" inputmode="numeric" required>
+            <label for="hFieldPurpose">目的</label>
+            <select id="hFieldPurpose">
+              <option value="onkabu">恩株</option>
+              <option value="income">配当・優待</option>
+              <option value="long">長期</option>
+            </select>
           </div>
-          <div class="form-group">
-            <label for="hFieldAvg">取得平均単価 <span class="required">*</span></label>
-            <input type="number" id="hFieldAvg" min="0" step="any" placeholder="例: 1520.5" inputmode="decimal" required>
+          <div class="form-group onkabu-only">
+            <label for="hFieldStage">恩株の段階</label>
+            <select id="hFieldStage">
+              <option value="buying">買い増し中</option>
+              <option value="waiting">恩株待ち</option>
+              <option value="achieved">恩株化</option>
+            </select>
           </div>
         </div>
+        <div class="form-row onkabu-only">
+          <div class="form-group">
+            <label for="hFieldOnKabu">恩株数</label>
+            <input type="number" id="hFieldOnKabu" min="0" step="100" placeholder="例: 100" inputmode="numeric">
+            <span class="field-hint">恩株後に残す株数</span>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>口座ごとの保有数と取得単価 <span class="required">*</span></label>
+            <div id="hLotsContainer"></div>
+            <button type="button" id="hAddLotBtn">＋ 口座を追加</button>
+            <span class="field-hint">NISA のボタンを押すと 非NISA（特定口座）に切り替わります</span>
+          </div>
+        </div>
+        <details class="form-details" id="hDetails">
+          <summary>権利月・メモ</summary>
+          <div class="form-row">
+            <div class="form-group">
+              <label>🎁 優待権利確定月</label>
+              <div id="hMonthChips" class="month-chips"></div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>💰 配当権利確定月</label>
+              <div id="hDivMonthChips" class="month-chips"></div>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="hFieldMemo">メモ</label>
+              <textarea id="hFieldMemo" rows="2"></textarea>
+            </div>
+          </div>
+        </details>
         <div class="form-actions">
           <button type="button" class="btn-cancel" id="hCancelBtn">キャンセル</button>
           <button type="submit" class="btn-save" id="hSaveBtn">保存</button>
@@ -361,6 +355,12 @@
 
   <!-- ══ ウォッチリストパネル ══ -->
   <div id="tab-watch" class="tab-panel hidden">
+    <div class="month-filter" id="watchMonthFilter">
+      <button type="button" class="month-filter-btn active" data-wtab="all">全て<span class="tab-count" id="tabCount-all"></span></button>
+      <button type="button" class="month-filter-btn" data-wtab="month2">前々月<span class="tab-count" id="tabCount-month2"></span></button>
+      <button type="button" class="month-filter-btn" data-wtab="month1">前月<span class="tab-count" id="tabCount-month1"></span></button>
+      <button type="button" class="month-filter-btn" data-wtab="month0">当月<span class="tab-count" id="tabCount-month0"></span></button>
+    </div>
     <main class="main-content">
       <div class="table-wrapper">
         <table id="watchTable">
@@ -368,19 +368,10 @@
             <tr>
               <th class="th-code">コード</th>
               <th class="th-name">会社名</th>
-              <th class="th-status">
-                <select id="wkStatusFilter" class="status-filter-select" title="状態で絞り込み">
-                  <option value="all">状態</option>
-                  <option value="watching">👀 ウォッチ中</option>
-                  <option value="holding">✅ 保有中</option>
-                  <option value="min_hold">🔖 最小保有</option>
-                </select>
-              </th>
-              <th class="th-num th-profit">損益</th>
               <th class="th-months">権利月<span class="month-legend"><span class="legend-line">🟢配当</span><span class="legend-line">⚪優待</span></span></th>
-              <th class="th-num desktop-only">保有株数</th>
-              <th class="th-num desktop-only">株価</th>
-              <th class="th-num desktop-only">配当利回り</th>
+              <th class="th-num">株価</th>
+              <th class="th-num">配当利回り</th>
+              <th class="th-num desktop-only">優待の株数</th>
             </tr>
           </thead>
           <tbody id="watchTableBody"></tbody>
@@ -459,24 +450,10 @@
             <span class="field-hint" id="wkCompanyHint"></span>
           </div>
         </div>
-        <div class="form-row two-col">
-          <div class="form-group">
-            <label for="wkFieldStatus">状態</label>
-            <select id="wkFieldStatus">
-              <option value="watching">👀 ウォッチ中</option>
-              <option value="min_hold">🔖 最小保有</option>
-              <option value="holding">✅ 保有中</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="wkFieldShares">保有株数 <span class="required">*</span></label>
-            <input type="number" id="wkFieldShares" min="0" step="100" placeholder="例: 100">
-          </div>
-        </div>
         <div class="form-row">
           <div class="form-group">
-            <label for="wkFieldAvgPrice">取得価格 <span class="cond-label">（任意）</span></label>
-            <input type="number" id="wkFieldAvgPrice" min="0" step="1" placeholder="例: 1500">
+            <label for="wkFieldShares">優待をもらえる株数 <span class="cond-label">（任意）</span></label>
+            <input type="number" id="wkFieldShares" min="0" step="100" placeholder="例: 100">
           </div>
         </div>
         <div class="form-row">
@@ -521,7 +498,7 @@
           <div class="form-group">
             <label for="wkFieldMemo">
               メモ
-              <button type="button" id="wkFetchIncentiveBtn" class="btn-fetch-incentive hidden">📋 Yahoo優待を取得</button>
+              <button type="button" id="wkFetchIncentiveBtn" class="btn-fetch-incentive">📋 Yahoo優待を取得</button>
             </label>
             <textarea id="wkFieldMemo" rows="2" placeholder="例: スーパーの割引券、毎年3月権利"></textarea>
           </div>
@@ -547,21 +524,17 @@
 
   <!-- ボトムナビゲーション -->
   <nav class="bottom-nav">
-    <button class="bottom-nav-btn active" data-section="onkabu">
-      <span class="bottom-nav-icon">🏦</span>
-      <span>恩株管理</span>
-    </button>
-    <button class="bottom-nav-btn" data-section="watch">
-      <span class="bottom-nav-icon">📋</span>
-      <span>ウォッチ</span>
-    </button>
-    <button class="bottom-nav-btn" data-section="yuutai">
-      <span class="bottom-nav-icon">🎁</span>
-      <span>優待管理</span>
+    <button class="bottom-nav-btn active" data-section="consider">
+      <span class="bottom-nav-icon">🔍</span>
+      <span>検討</span>
     </button>
     <button class="bottom-nav-btn" data-section="assets">
       <span class="bottom-nav-icon">💼</span>
       <span>資産</span>
+    </button>
+    <button class="bottom-nav-btn" data-section="yuutai">
+      <span class="bottom-nav-icon">🎁</span>
+      <span>優待管理</span>
     </button>
   </nav>
 

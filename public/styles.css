@@ -155,7 +155,7 @@ body {
 }
 .lot-unit { font-size: 12px; color: var(--text-sub); flex-shrink: 0; }
 .lot-remove-btn { flex-shrink: 0; }
-#wAddLotBtn {
+#wAddLotBtn, #hAddLotBtn {
   width: 100%;
   margin-top: 4px;
   padding: 8px;
@@ -167,7 +167,7 @@ body {
   cursor: pointer;
   transition: background .1s, border-color .1s;
 }
-#wAddLotBtn:hover { background: var(--bg); border-color: var(--border-strong); }
+#wAddLotBtn:hover, #hAddLotBtn:hover { background: var(--bg); border-color: var(--border-strong); }
 
 /* ─── タブナビ ──────────────────────────────────────────────────────────────── */
 .tab-nav {
@@ -1108,3 +1108,56 @@ tbody tr:hover td.input-col {
 
 /* 列が少ないので最小幅を外し、スマホでも損益まで横スクロールなしで見えるようにする */
 #holdingsTable { min-width: 0; }
+
+/* ─── 整理（検討 / 資産）で追加 ─────────────────────────────────────────────── */
+/* タブが 4 つでも狭い画面で横にはみ出さないようにする */
+.tab-nav { overflow-x: auto; scrollbar-width: none; }
+.tab-btn { white-space: nowrap; }
+@media (max-width: 640px) {
+  .tab-nav { padding: 0 4px; }
+  .tab-btn { padding: 10px 10px; font-size: 13px; }
+}
+
+/* 検討「権利月」タブの月の絞り込み */
+.month-filter {
+  display: flex; gap: 6px; padding: 8px 12px; overflow-x: auto;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.month-filter-btn {
+  flex: none; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-sub); font-size: 12px; font-weight: 600;
+}
+.month-filter-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.month-filter-btn.active .tab-count { background: #fff; color: var(--primary); }
+
+/* 資産の目的バッジ */
+#incomeTable { min-width: 0; }
+.name-cell .purpose-badge { margin-left: 4px; vertical-align: middle; }
+.purpose-badge {
+  display: inline-block; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; white-space: nowrap;
+  background: var(--border); color: var(--text-sub);
+}
+.purpose-badge.pb-buying   { background: #e0f2fe; color: #0369a1; }
+.purpose-badge.pb-waiting  { background: #fef3c7; color: #92400e; }
+.purpose-badge.pb-achieved { background: var(--success-bg); color: var(--success); }
+.purpose-badge.pb-income   { background: #fce7f3; color: #9d174d; }
+.purpose-badge.pb-long     { background: var(--primary-light); color: var(--primary); }
+
+/* 配当・優待タブ：権利月を過ぎた目印 */
+.record-passed {
+  display: block; margin-top: 2px; font-size: 10px; font-weight: 700; color: var(--warn);
+}
+
+/* 購入検討：資産から読んだ保有の表示 */
+.holding-info {
+  padding: 8px 10px; border-radius: var(--radius); background: var(--bg);
+  color: var(--text-sub); font-size: 13px;
+}
+
+/* 資産の編集画面：権利月・メモの折りたたみ */
+.form-details { margin: 4px 0 12px; }
+.form-details > summary {
+  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-sub); padding: 6px 0;
+}

@@ -104,7 +104,7 @@ export function buildMessage(items, appUrl) {
  * @param now  現在時刻（テスト用）
  */
 export async function runOnkabuCheck(env, deps, now = new Date()) {
-  const { results: stocks } = await env.DB.prepare('SELECT * FROM waiting_stocks').all();
+  const { results: stocks } = await env.DB.prepare("SELECT * FROM holdings WHERE purpose = 'onkabu' AND onkabu_stage = 'waiting'").all();
   const { results: states } = await env.DB.prepare('SELECT * FROM onkabu_notify_state').all();
   const stateOf = Object.fromEntries(states.map(s => [s.code, s]));
 

@@ -762,34 +762,39 @@ async function handleApi(request, env, path) {
 
   // POST /api/holdings（同じコードがあれば上書き）
   if (path === '/api/holdings' && method === 'POST') {
-    const { code, company_name = '', shares, avg_price } = await request.json();
-    if (!code || !/^\d{4}$/.test(String(code))) return err('証券コードは4桁の数字で入力してください');
-    const bad = validateHolding(shares, avg_price);
-    if (bad) return err(bad);
+    const body = await request.json();
+    if (!body.code || !/^\d{4}$/.test(String(body.code))) return err('証券コードは4桁の数字で入力してください');
+    const existing = await env.DB.prepare('SELECT * FROM holdings WHERE code = ?').bind(String(body.code)).first();
+    const h = normalizeHolding(body, existing);
+    if (typeof h === 'string') return err(h);
     await env.DB.prepare(`
-      INSERT INTO holdings (code, company_name, shares, avg_price, lots)
-      VALUES (?1, ?2, ?3, ?4, json_array(json_object('current_shares', ?3, 'avg_acquisition_price', ?4, 'is_nisa', 0)))
+      INSERT INTO holdings (code, company_name, shares, avg_price, purpose, onkabu_stage, lots,
+                            on_kabu_shares, benefit_months, dividend_months, dividend_yield, memo)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
       ON CONFLICT(code) DO UPDATE SET
-        company_name = excluded.company_name,
-        shares       = excluded.shares,
-        avg_price    = excluded.avg_price,
-        lots         = json_array(json_object('current_shares', excluded.shares, 'avg_acquisition_price', excluded.avg_price, 'is_nisa', COALESCE(json_extract(lots, '$[0].is_nisa'), 0))),
-        updated_at   = datetime('now')
-    `).bind(code, String(company_name).slice(0, 100), shares, avg_price).run();
-    return json({ success: true });
+        company_name = excluded.company_name, shares = excluded.shares, avg_price = excluded.avg_price,
+        purpose = excluded.purpose, onkabu_stage = excluded.onkabu_stage, lots = excluded.lots,
+        on_kabu_shares = excluded.on_kabu_shares, benefit_months = excluded.benefit_months,
+        dividend_months = excluded.dividend_months, dividend_yield = excluded.dividend_yield,
+        memo = excluded.memo, updated_at = datetime('now')
+    `).bind(String(body.code), ...holdingBinds(h)).run();
+    const row = await env.DB.prepare('SELECT * FROM holdings WHERE code = ?').bind(String(body.code)).first();
+    return json(row);
   }
 
-  // PUT /api/holdings/:id
+  // PUT /api/holdings/:id（送られた項目だけ変える）
   const holdUpdateMatch = path.match(/^\/api\/holdings\/(\d+)$/);
   if (holdUpdateMatch && method === 'PUT') {
-    const { shares, avg_price } = await request.json();
-    const bad = validateHolding(shares, avg_price);
-    if (bad) return err(bad);
-    await env.DB.prepare(
-      `UPDATE holdings SET shares = ?1, avg_price = ?2,
-         lots = json_array(json_object('current_shares', ?1, 'avg_acquisition_price', ?2, 'is_nisa', COALESCE(json_extract(lots, '$[0].is_nisa'), 0))),
-         updated_at = datetime('now') WHERE id = ?3`
-    ).bind(shares, avg_price, holdUpdateMatch[1]).run();
+    const existing = await env.DB.prepare('SELECT * FROM holdings WHERE id = ?').bind(holdUpdateMatch[1]).first();
+    if (!existing) return err('保有株が見つかりません', 404);
+    const h = normalizeHolding(await request.json(), existing);
+    if (typeof h === 'string') return err(h);
+    await env.DB.prepare(`
+      UPDATE holdings SET company_name = ?1, shares = ?2, avg_price = ?3, purpose = ?4, onkabu_stage = ?5,
+        lots = ?6, on_kabu_shares = ?7, benefit_months = ?8, dividend_months = ?9, dividend_yield = ?10,
+        memo = ?11, updated_at = datetime('now')
+      WHERE id = ?12
+    `).bind(...holdingBinds(h), holdUpdateMatch[1]).run();
     return json({ success: true });
   }
 
@@ -882,14 +887,71 @@ async function handleApi(request, env, path) {
 // ─── 通知の定期チェック用：株価・会社名だけを軽く取得 ───────────────────────────
 // Workers 無料プランは 1 回の実行で外部取得 50 回までなので、scrapeStock（最大 4 回）は使わない
 
-// 保有株の入力チェック。問題があればメッセージ、なければ null
-function validateHolding(shares, avgPrice) {
-  if (!Number.isInteger(shares) || shares <= 0) return '保有数は1以上の整数で入力してください';
-  if (typeof avgPrice !== 'number' || !Number.isFinite(avgPrice) || avgPrice <= 0) {
-    return '取得平均単価は0より大きい数で入力してください';
-  }
-  return null;
+// ─── 保有株（資産）の入力チェック ────────────────────────────────────────────────
+
+const HOLDING_PURPOSES = ['onkabu', 'income', 'long'];
+const ONKABU_STAGES    = ['buying', 'waiting', 'achieved'];
+
+// 権利月の配列（JSON 文字列でも配列でも可）を 1〜12 の重複なし昇順の JSON 文字列にする
+function monthsJson(v) {
+  let arr = v;
+  if (typeof v === 'string') { try { arr = JSON.parse(v); } catch { arr = []; } }
+  if (!Array.isArray(arr)) arr = [];
+  const ms = [...new Set(arr.map(Number).filter(m => Number.isInteger(m) && m >= 1 && m <= 12))].sort((a, b) => a - b);
+  return JSON.stringify(ms);
 }
+
+/**
+ * 送られた内容を既存の行に重ねて、保存する形にそろえる。問題があればメッセージを返す。
+ * lots が無く shares / avg_price だけ来たとき（旧画面）は、1 つの口座として扱う。
+ */
+function normalizeHolding(body, existing = null) {
+  const pick = k => (body[k] !== undefined ? body[k] : existing?.[k]);
+  let lots = body.lots;
+  if (lots === undefined && (body.shares !== undefined || body.avg_price !== undefined)) {
+    let prevNisa = 0;
+    try { prevNisa = JSON.parse(existing?.lots || '[]')[0]?.is_nisa ?? 0; } catch {}
+    lots = [{ current_shares: body.shares ?? existing?.shares,
+              avg_acquisition_price: body.avg_price ?? existing?.avg_price, is_nisa: prevNisa }];
+  }
+  if (lots === undefined) { try { lots = JSON.parse(existing?.lots || '[]'); } catch { lots = []; } }
+  if (!Array.isArray(lots) || lots.length === 0) return '口座ごとの保有数を1つ以上入力してください';
+  lots = lots.map(l => ({
+    current_shares: Number(l.current_shares),
+    avg_acquisition_price: Number(l.avg_acquisition_price),
+    is_nisa: Number(l.is_nisa) === 1 ? 1 : 0,
+  }));
+  for (const l of lots) {
+    if (!Number.isInteger(l.current_shares) || l.current_shares <= 0) return '保有数は1以上の整数で入力してください';
+    if (!Number.isFinite(l.avg_acquisition_price) || l.avg_acquisition_price < 0) return '取得単価は0以上の数で入力してください';
+  }
+  const shares = lots.reduce((a, l) => a + l.current_shares, 0);
+  const cost   = lots.reduce((a, l) => a + l.current_shares * l.avg_acquisition_price, 0);
+
+  const purpose = pick('purpose') ?? 'long';
+  if (!HOLDING_PURPOSES.includes(purpose)) return '目的の指定が正しくありません';
+  let stage = null, onKabu = 0;
+  if (purpose === 'onkabu') {
+    stage = pick('onkabu_stage') ?? 'buying';
+    if (!ONKABU_STAGES.includes(stage)) return '恩株の段階の指定が正しくありません';
+    onKabu = Number(pick('on_kabu_shares') ?? 0);
+    if (!Number.isInteger(onKabu) || onKabu < 0) return '恩株数は0以上の整数で入力してください';
+    if (stage === 'waiting' && onKabu >= shares) return '恩株待ちは、恩株数より多く持っている必要があります';
+  }
+  const dy = pick('dividend_yield');
+  return {
+    company_name: String(pick('company_name') ?? '').slice(0, 100),
+    shares, avg_price: shares > 0 ? cost / shares : 0,
+    purpose, onkabu_stage: stage, lots: JSON.stringify(lots), on_kabu_shares: onKabu,
+    benefit_months: monthsJson(pick('benefit_months')),
+    dividend_months: monthsJson(pick('dividend_months')),
+    dividend_yield: dy == null || dy === '' || !Number.isFinite(Number(dy)) ? null : Number(dy),
+    memo: String(pick('memo') ?? '').slice(0, 2000),
+  };
+}
+
+const holdingBinds = h => [h.company_name, h.shares, h.avg_price, h.purpose, h.onkabu_stage, h.lots,
+  h.on_kabu_shares, h.benefit_months, h.dividend_months, h.dividend_yield, h.memo];
 
 async function fetchClosingPrice(code) {
   try {
