@@ -1930,6 +1930,12 @@ holdingForm.addEventListener('submit', async e => {
   finally { btn.disabled = false; btn.textContent = '保存'; }
 });
 
+// ─── アプリとしてインストールできるようにする（Service Worker 登録）──────────
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+
 // ─── 初期化 ────────────────────────────────────────────────────────────────────
 
 loadAll().catch(err => {

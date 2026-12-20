@@ -1004,6 +1004,10 @@ function loginPage(message = '', status = 200) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex">
   <title>ログイン - 恩株管理ツール</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#1d4ed8">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <style>
     :root { --primary:#1d4ed8; --bg:#f1f5f9; --surface:#fff; --border:#cbd5e1; --text:#0f172a; --sub:#475569; --danger:#dc2626; }
     * { box-sizing: border-box; }
@@ -1041,6 +1045,11 @@ function loginPage(message = '', status = 200) {
 
 // ─── エントリポイント ──────────────────────────────────────────────────────────
 
+const PUBLIC_ASSETS = new Set([
+  '/manifest.webmanifest', '/sw.js',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png',
+]);
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1053,6 +1062,9 @@ export default {
         { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } },
       );
     }
+
+    // アプリのインストールに使うファイルはログイン前でも取れるようにする（中身に個人のデータはない）
+    if (PUBLIC_ASSETS.has(path)) return env.ASSETS.fetch(request);
 
     if (path === '/login') {
       if (request.method === 'POST') return handleLogin(request, env);
