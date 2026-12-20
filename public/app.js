@@ -1963,3 +1963,24 @@ if ('serviceWorker' in navigator) {
 loadAll().catch(err => {
   $('tableBody').innerHTML = `<tr class="empty-row"><td colspan="14"><span class="empty-icon">⚠️</span>読み込み失敗: ${escHtml(err.message)}</td></tr>`;
 });
+
+// ─── ログイン中の表示 ──────────────────────────────────────────────────────────
+// ヘッダーの「ログイン中」を押すと、いつまで有効かを見せてからログアウトを確かめる。
+
+let loginExpiresAt = null;
+
+(async function loadSession() {
+  try {
+    const s = await API.get('/session');
+    loginExpiresAt = new Date(s.expires_at);
+    const d = loginExpiresAt;
+    document.getElementById('loginChip').title =
+      `ログイン中（${d.getMonth() + 1}月${d.getDate()}日まで有効）。押すとログアウト`;
+  } catch { /* 401 のときは API がログイン画面へ移す */ }
+})();
+
+document.getElementById('logoutForm').addEventListener('submit', e => {
+  const d = loginExpiresAt;
+  const until = d ? `\nこのログインは ${d.getMonth() + 1}月${d.getDate()}日 まで有効です。` : '';
+  if (!confirm(`ログイン中です。${until}\n\nログアウトしますか？`)) e.preventDefault();
+});

@@ -1022,14 +1022,15 @@ async function makeToken(env) {
   return `${exp}.${await hmacHex(env.APP_PASSWORD, `v1:${exp}`)}`;
 }
 
-async function isAuthenticated(request, env) {
+// ログイン中なら有効期限（UNIX 秒）を、そうでなければ 0 を返す
+async function authExpiry(request, env) {
   const cookie = request.headers.get('Cookie') || '';
   const m = cookie.match(new RegExp(`(?:^|;\\s*)${AUTH_COOKIE}=([^;]+)`));
-  if (!m) return false;
+  if (!m) return 0;
   const [expStr, sig] = m[1].split('.');
   const exp = Number(expStr);
-  if (!exp || !sig || exp < Date.now() / 1000) return false;
-  return safeEqual(sig, await hmacHex(env.APP_PASSWORD, `v1:${exp}`));
+  if (!exp || !sig || exp < Date.now() / 1000) return 0;
+  return (await safeEqual(sig, await hmacHex(env.APP_PASSWORD, `v1:${exp}`))) ? exp : 0;
 }
 
 function authCookie(token) {
@@ -1131,17 +1132,26 @@ export default {
     // アプリのインストールに使うファイルはログイン前でも取れるようにする（中身に個人のデータはない）
     if (PUBLIC_ASSETS.has(path)) return env.ASSETS.fetch(request);
 
+    const authExp = await authExpiry(request, env);
+
     if (path === '/login') {
       if (request.method === 'POST') return handleLogin(request, env);
+      // すでにログインしているならアプリの画面へ
+      if (authExp) return redirect('/');
       return loginPage();
     }
     if (path === '/logout' && request.method === 'POST') {
       return redirect('/login', clearAuthCookie());
     }
 
-    if (!(await isAuthenticated(request, env))) {
+    if (!authExp) {
       if (path.startsWith('/api/')) return err('ログインが必要です', 401);
       return redirect('/login');
+    }
+
+    // ログイン中かどうかと、ログインが切れる日時（画面のヘッダーに出す）
+    if (path === '/api/session' && request.method === 'GET') {
+      return json({ logged_in: true, expires_at: new Date(authExp * 1000).toISOString() });
     }
 
     if (path.startsWith('/api/')) {

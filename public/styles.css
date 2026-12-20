@@ -1161,3 +1161,31 @@ tbody tr:hover td.input-col {
 .form-details > summary {
   cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-sub); padding: 6px 0;
 }
+
+/* ─── ログイン中の表示（ヘッダー右端。押すとログアウト）──────────────────────── */
+.login-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255,255,255,.15);
+  color: #fff;
+  border: 1px solid rgba(255,255,255,.45);
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.login-chip:hover { background: rgba(255,255,255,.25); }
+.login-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 2px rgba(74,222,128,.35);
+  flex-shrink: 0;
+}
+@media (max-width: 767px) {
+  .login-chip { padding: 5px 8px; font-size: 11px; gap: 4px; }
+}
