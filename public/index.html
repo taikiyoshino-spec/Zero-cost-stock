@@ -41,6 +41,7 @@
     <button class="tab-btn hidden" data-tab="waiting" data-section="assets">恩株待ち</button>
     <button class="tab-btn hidden" data-tab="achieved" data-section="assets">恩株化</button>
     <button class="tab-btn hidden" data-tab="income" data-section="assets">配当・優待</button>
+    <button class="tab-btn hidden" data-tab="deposit" data-section="assets">預金</button>
   </nav>
 
   <!-- 最終更新時刻 -->
@@ -58,8 +59,53 @@
     <ul id="fetchIssuesList" class="fetch-issues-list"></ul>
   </div>
 
+  <!-- ══ ホーム（ダッシュボード）══ -->
+  <div id="tab-home" class="tab-panel hidden">
+    <main class="main-content dash">
+      <section class="dash-card dash-hero">
+        <div class="dash-label">総資産</div>
+        <div class="dash-total" id="dashTotal">—</div>
+        <div class="dash-sub" id="dashTotalSub"></div>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">内訳</h2>
+        <div class="dash-bar" id="dashBar" role="img" aria-label="総資産の内訳"></div>
+        <ul class="dash-legend" id="dashBreakdown"></ul>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">株</h2>
+        <div class="dash-kpis">
+          <div class="dash-kpi"><span class="dash-kpi-label">評価額</span><span class="dash-kpi-value" id="dashStockValue">—</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">取得額</span><span class="dash-kpi-value" id="dashStockCost">—</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">損益</span><span class="dash-kpi-value" id="dashStockPl">—</span></div>
+        </div>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">総資産の推移</h2>
+        <div class="dash-trend" id="dashTrend"></div>
+        <p class="dash-note">アプリを開いた日に、その日の値を1つ記録しています（開かなかった日は空きます）。</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- ══ 資産：預金タブ ══ -->
+  <div id="tab-deposit" class="tab-panel hidden">
+    <div class="holdings-summary">
+      <div class="hs-item">
+        <span class="hs-label">預金合計</span>
+        <span class="hs-value" id="depTotal">—</span>
+      </div>
+    </div>
+    <main class="main-content">
+      <div class="dep-list" id="depList"></div>
+    </main>
+  </div>
+
   <!-- ══ 購入検討タブ ══ -->
-  <div id="tab-purchase" class="tab-panel">
+  <div id="tab-purchase" class="tab-panel hidden">
     <main class="main-content">
       <div class="table-wrapper">
         <table id="stockTable">
@@ -522,9 +568,142 @@
     <div class="drawer-actions" id="drawerActions"></div>
   </div>
 
+  <!-- ══ 預金：口座モーダル ══ -->
+  <div class="modal-overlay" id="depAccountModal" role="dialog" aria-modal="true" aria-labelledby="depAccountTitle">
+    <div class="modal-box">
+      <h2 class="modal-title" id="depAccountTitle">口座 追加</h2>
+      <form id="depAccountForm" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="depBank">銀行</label>
+            <select id="depBank">
+              <option value="rakuten">楽天銀行</option>
+              <option value="dneobank">d NEOBANK（ドコモの銀行）</option>
+              <option value="aeon">イオン銀行</option>
+              <option value="jrebank">JRE BANK</option>
+              <option value="other">その他</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="depName">口座の名前 <span class="required">*</span></label>
+            <input type="text" id="depName" maxlength="50" placeholder="例: 楽天銀行 普通">
+            <span class="field-hint">口座番号は入れないでください。自分で見分けられる名前で十分です</span>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-cancel" id="depAccountCancel">キャンセル</button>
+          <button type="submit" class="btn-save" id="depAccountSave">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ 預金：残高の手入力モーダル ══ -->
+  <div class="modal-overlay" id="depBalanceModal" role="dialog" aria-modal="true" aria-labelledby="depBalanceTitle">
+    <div class="modal-box">
+      <h2 class="modal-title" id="depBalanceTitle">残高を入力</h2>
+      <form id="depBalanceForm" novalidate>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="depBalDate">日付</label>
+            <input type="date" id="depBalDate">
+          </div>
+          <div class="form-group">
+            <label for="depBalAmount">残高（円）<span class="required">*</span></label>
+            <input type="number" id="depBalAmount" step="1" inputmode="numeric" placeholder="例: 1200000">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="depBalMemo">メモ</label>
+            <input type="text" id="depBalMemo" maxlength="200" placeholder="任意">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-cancel" id="depBalanceCancel">キャンセル</button>
+          <button type="submit" class="btn-save" id="depBalanceSave">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ══ 預金：CSV 取り込みモーダル ══ -->
+  <div class="modal-overlay" id="csvModal" role="dialog" aria-modal="true" aria-labelledby="csvTitle">
+    <div class="modal-box csv-box">
+      <h2 class="modal-title" id="csvTitle">CSV を取り込む</h2>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="csvFile">銀行から書き出した CSV</label>
+          <input type="file" id="csvFile" accept=".csv,text/csv">
+          <span class="field-hint">ファイルはこの画面の中で読み、日付・金額・残高・摘要だけを保存します</span>
+        </div>
+      </div>
+      <div id="csvMapping" class="hidden">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="csvHeaderRow">見出しの行</label>
+            <select id="csvHeaderRow"></select>
+          </div>
+        </div>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="csvColDate">日付の列 <span class="required">*</span></label>
+            <select id="csvColDate" class="csv-col"></select>
+          </div>
+          <div class="form-group">
+            <label for="csvColBalance">残高の列 <span class="required">*</span></label>
+            <select id="csvColBalance" class="csv-col"></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="csvAmountMode">入出金の書き方</label>
+            <select id="csvAmountMode">
+              <option value="split">入金と出金が別の列</option>
+              <option value="signed">1つの列（出金はマイナス）</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row two-col" id="csvSplitCols">
+          <div class="form-group">
+            <label for="csvColIn">入金の列</label>
+            <select id="csvColIn" class="csv-col"></select>
+          </div>
+          <div class="form-group">
+            <label for="csvColOut">出金の列</label>
+            <select id="csvColOut" class="csv-col"></select>
+          </div>
+        </div>
+        <div class="form-row hidden" id="csvSignedCols">
+          <div class="form-group">
+            <label for="csvColAmount">金額の列</label>
+            <select id="csvColAmount" class="csv-col"></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="csvColDesc">摘要（内容）の列</label>
+            <select id="csvColDesc" class="csv-col"></select>
+          </div>
+        </div>
+        <div class="csv-preview" id="csvPreview"></div>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn-cancel" id="csvCancel">キャンセル</button>
+        <button type="button" class="btn-save" id="csvImportBtn" disabled>取り込む</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ボトムナビゲーション -->
   <nav class="bottom-nav">
-    <button class="bottom-nav-btn active" data-section="consider">
+    <button class="bottom-nav-btn active" data-section="home">
+      <span class="bottom-nav-icon">🏠</span>
+      <span>ホーム</span>
+    </button>
+    <button class="bottom-nav-btn" data-section="consider">
       <span class="bottom-nav-icon">🔍</span>
       <span>検討</span>
     </button>

@@ -292,6 +292,7 @@ let achievedStocks  = [];   // 資産のうち 恩株化
 let benefits        = [];
 let watchlist       = [];
 let holdings        = [];
+let holdingsLoaded  = false;  // 資産を読み終えたか（ホームで「¥0」と出さないため）
 let currentWatchTab = 'all';
 let scraped         = {};
 const loading       = new Set();
@@ -305,11 +306,13 @@ const $ = id => document.getElementById(id);
 
 const PANELS = {
   consider: { purchase: 'tab-purchase', watch: 'tab-watch' },
-  assets:   { all: 'tab-holdings', waiting: 'tab-waiting', achieved: 'tab-achieved', income: 'tab-income' },
+  assets:   { all: 'tab-holdings', waiting: 'tab-waiting', achieved: 'tab-achieved', income: 'tab-income', deposit: 'tab-deposit' },
 };
+// タブのない画面
+const SINGLE_PANELS = { home: 'tab-home', yuutai: 'tab-benefit' };
 const ADD_LABELS = {
   consider: { purchase: '銘柄追加', watch: 'ウォッチ追加' },
-  assets:   { all: '保有株追加', waiting: '保有株追加', achieved: '保有株追加', income: '保有株追加' },
+  assets:   { all: '保有株追加', waiting: '保有株追加', achieved: '保有株追加', income: '保有株追加', deposit: '口座追加' },
 };
 
 function currentTabOf(section) {
@@ -324,15 +327,17 @@ function switchSection(section) {
   document.querySelectorAll('.tab-btn').forEach(b => {
     b.classList.toggle('hidden', b.dataset.section !== section);
   });
-  const hasTabs = section !== 'yuutai';
+  const hasTabs = !SINGLE_PANELS[section];
   $('tabNav').classList.toggle('hidden', !hasTabs);
-  document.querySelector('.sub-bar').classList.toggle('hidden', !hasTabs);
+  document.querySelector('.sub-bar').classList.toggle('hidden', section === 'yuutai');
+  $('addBtn').classList.toggle('hidden', section === 'home');
   if (hasTabs) {
     switchTab(currentTabOf(section));
   } else {
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
-    $('tab-benefit').classList.remove('hidden');
-    $('addBtn').querySelector('.label').textContent = '優待追加';
+    $(SINGLE_PANELS[section]).classList.remove('hidden');
+    if (section === 'yuutai') $('addBtn').querySelector('.label').textContent = '優待追加';
+    if (section === 'home') renderDashboard();
   }
 }
 
@@ -439,7 +444,7 @@ async function fetchScraped(code, force = false) {
   }
 }
 
-function renderBoth() { renderPurchase(); renderWaiting(); renderAchieved(); renderBenefits(); renderWatchlist(); renderHoldings(); renderIncome(); renderFetchIssues(); }
+function renderBoth() { renderPurchase(); renderWaiting(); renderAchieved(); renderBenefits(); renderWatchlist(); renderHoldings(); renderIncome(); renderFetchIssues(); renderDashboard(); }
 
 // ─── データ取得の問題一覧 ─────────────────────────────────────────────────────
 
@@ -675,6 +680,7 @@ async function loadAll() {
     API.get('/watchlist'),
     API.get('/holdings'),
   ]);
+  holdingsLoaded = true;
   deriveLists();
   renderBoth();
   for (const code of trackedCodes()) fetchScraped(code);
@@ -971,6 +977,7 @@ $('addBtn').addEventListener('click', () => {
     if (currentConsiderTab === 'watch') openWatchModal(); else openModal();
     return;
   }
+  if (currentAssetsTab === 'deposit') { openDepAccountModal(); return; }
   // 資産：開いているタブに合わせて目的・段階を選んだ状態で開く
   const preset = {
     all:      { purpose: 'long' },
@@ -982,7 +989,9 @@ $('addBtn').addEventListener('click', () => {
 });
 $('refreshAllBtn').addEventListener('click', () => {
   if (currentSection === 'yuutai') return;
-  const targets = currentSection === 'consider'
+  if (currentSection === 'assets' && currentAssetsTab === 'deposit') { reloadDeposits(); return; }
+  const targets = currentSection === 'home' ? holdings
+    : currentSection === 'consider'
     ? (currentConsiderTab === 'watch' ? watchCandidates() : stocks)
     : ({ all: holdings, waiting: waitingStocks, achieved: achievedStocks,
          income: holdings.filter(h => h.purpose === 'income') }[currentAssetsTab]);
@@ -1127,7 +1136,7 @@ $('drawerActions').addEventListener('click', async e => {
 $('drawerClose').addEventListener('click', closeDrawer);
 drawerOverlay.addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeModal(); closeBenefitModal(); closeWatchModal(); closeHoldingModal(); closeDrawer(); }
+  if (e.key === 'Escape') { closeModal(); closeBenefitModal(); closeWatchModal(); closeHoldingModal(); closeDepAccountModal(); closeDepBalanceModal(); closeCsvModal(); closeDrawer(); }
 });
 
 // ─── 優待期限 描画 ────────────────────────────────────────────────────────────
@@ -1952,6 +1961,556 @@ holdingForm.addEventListener('submit', async e => {
   finally { btn.disabled = false; btn.textContent = '保存'; }
 });
 
+// ─── 預金 ──────────────────────────────────────────────────────────────────────
+// 銀行とはつながない。残高の手入力か、自分で書き出した CSV をこの画面の中で読む。
+
+const BANK_LABELS = {
+  rakuten: '楽天銀行', dneobank: 'd NEOBANK', aeon: 'イオン銀行', jrebank: 'JRE BANK', other: 'その他',
+};
+let depAccounts = [];
+let snapshots   = [];
+
+const depositTotal = () => depAccounts.reduce((s, a) => s + (a.balance ?? 0), 0);
+const fmtMd = ymd => { const [, m, d] = ymd.split('-'); return `${+m}/${+d}`; };
+const fmtYmd = ymd => { const [y, m, d] = ymd.split('-'); return `${y}/${+m}/${+d}`; };
+const signedYen = n => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${fmtYen(Math.abs(n))}`;
+
+function todayLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+async function reloadDeposits() {
+  depAccounts = await API.get('/deposit-accounts');
+  renderDeposits();
+  renderDashboard();
+}
+
+function renderDeposits() {
+  const list = $('depList');
+  if (!list) return;
+  $('depTotal').textContent = depAccounts.length ? fmtYen(depositTotal()) : '—';
+  if (!depAccounts.length) {
+    list.innerHTML = `<div class="dep-empty"><span class="empty-icon">🏦</span>口座が登録されていません。右上の「口座追加」から登録できます。</div>`;
+    return;
+  }
+  list.innerHTML = depAccounts.map(a => `
+    <button type="button" class="dep-card" data-dep-id="${a.id}">
+      <span class="dep-bank dep-bank-${escHtml(a.bank)}">${escHtml(BANK_LABELS[a.bank] || a.bank)}</span>
+      <span class="dep-name">${escHtml(a.name)}</span>
+      <span class="dep-balance">${a.balance != null ? fmtYen(a.balance) : '未入力'}</span>
+      <span class="dep-date">${a.balance_date ? `${fmtYmd(a.balance_date)} 時点` : '残高を入力してください'}</span>
+    </button>`).join('');
+}
+
+$('depList').addEventListener('click', e => {
+  const card = e.target.closest('.dep-card');
+  if (card) openDepositDrawer(Number(card.dataset.depId));
+});
+
+// 口座の詳細：残高の推移と明細
+async function openDepositDrawer(id) {
+  const a = depAccounts.find(x => x.id === id);
+  if (!a) return;
+  drawerContext = { type: 'deposit', id, code: null };
+  const bankLabel = BANK_LABELS[a.bank] || '';
+  $('drawerTitle').textContent = a.name.includes(bankLabel) ? a.name : `${a.name}（${bankLabel}）`;
+  $('drawerBody').innerHTML = '<p class="dep-loading">読込中…</p>';
+  $('drawerActions').innerHTML = `<div class="drawer-action-grid">
+    <button class="btn-drawer-action dd-balance">💴 残高を入力</button>
+    <button class="btn-drawer-action dd-csv">📄 CSV を取り込む</button>
+    <button class="btn-drawer-action dd-edit">✏️ 口座の編集</button>
+    <button class="btn-drawer-action danger dd-del">🗑️ 口座を削除</button>
+  </div>`;
+  drawerOverlay.classList.add('open');
+  detailDrawer.classList.add('open');
+  try {
+    const entries = await API.get(`/deposit-accounts/${id}/entries`);
+    if (drawerContext?.type !== 'deposit' || drawerContext.id !== id) return;
+    renderDepositDrawerBody(a, entries);
+  } catch (err) {
+    $('drawerBody').innerHTML = `<p class="dep-loading">読み込めませんでした：${escHtml(err.message)}</p>`;
+  }
+}
+
+// 1 日 1 点（その日の最後の残高）にまとめる
+function dailyBalances(entries) {
+  const byDate = new Map();
+  for (const e of entries) byDate.set(e.date, e.balance);   // 日付・id 順に並んでいるので最後が残る
+  return [...byDate].map(([date, value]) => ({ date, value }));
+}
+
+function renderDepositDrawerBody(a, entries) {
+  const points = dailyBalances(entries);
+  const recent = entries.slice(-50).reverse();
+  $('drawerBody').innerHTML = `
+    <div class="drawer-section">
+      <div class="drawer-section-title">残高 ${a.balance != null ? fmtYen(a.balance) : ''}</div>
+      <div class="dep-chart" id="depChart"></div>
+    </div>
+    <div class="drawer-section">
+      <div class="drawer-section-title">明細（新しい順・${fmt(entries.length)}件中 ${fmt(recent.length)}件）</div>
+      ${recent.length ? `<table class="dep-entries">
+        <thead><tr><th>日付</th><th>内容</th><th class="num">入出金</th><th class="num">残高</th><th></th></tr></thead>
+        <tbody>${recent.map(e => `<tr>
+          <td>${fmtMd(e.date)}</td>
+          <td class="dep-desc">${escHtml(e.description)}</td>
+          <td class="num ${signCls(e.amount)}">${e.amount == null ? '—' : signedYen(e.amount)}</td>
+          <td class="num">${fmtYen(e.balance)}</td>
+          <td><button type="button" class="dep-entry-del" data-entry-id="${e.id}" title="この明細を削除">×</button></td>
+        </tr>`).join('')}</tbody></table>`
+      : '<p class="dep-loading">まだ明細がありません。「残高を入力」か「CSV を取り込む」から入れてください。</p>'}
+    </div>`;
+  lineChart($('depChart'), points, { label: '残高' });
+}
+
+$('drawerBody').addEventListener('click', async e => {
+  const btn = e.target.closest('.dep-entry-del');
+  if (!btn || drawerContext?.type !== 'deposit') return;
+  if (!confirm('この明細を削除しますか？')) return;
+  try {
+    await API.delete(`/deposit-entries/${btn.dataset.entryId}`);
+    const id = drawerContext.id;
+    await reloadDeposits();
+    openDepositDrawer(id);
+  } catch (err) { alert(err.message); }
+});
+
+$('drawerActions').addEventListener('click', async e => {
+  if (drawerContext?.type !== 'deposit') return;
+  const id = drawerContext.id;
+  const a = depAccounts.find(x => x.id === id);
+  if (!a) return;
+  if (e.target.closest('.dd-balance')) { closeDrawer(); openDepBalanceModal(a); }
+  else if (e.target.closest('.dd-csv')) { closeDrawer(); openCsvModal(a); }
+  else if (e.target.closest('.dd-edit')) { closeDrawer(); openDepAccountModal(a); }
+  else if (e.target.closest('.dd-del')) {
+    if (!confirm(`「${a.name}」と、その明細（${fmt(a.entry_count)}件）を削除しますか？\n元に戻せません。`)) return;
+    closeDrawer();
+    try { await API.delete(`/deposit-accounts/${id}`); await reloadDeposits(); }
+    catch (err) { alert(err.message); }
+  }
+});
+
+// 口座の追加・編集
+let editingDepId = null;
+function openDepAccountModal(a = null) {
+  editingDepId = a?.id ?? null;
+  $('depAccountTitle').textContent = a ? '口座 編集' : '口座 追加';
+  $('depBank').value = a?.bank ?? 'rakuten';
+  $('depName').value = a?.name ?? '';
+  $('depAccountModal').classList.add('open');
+  setTimeout(() => $('depName').focus(), 50);
+}
+function closeDepAccountModal() { $('depAccountModal').classList.remove('open'); editingDepId = null; }
+$('depAccountCancel').addEventListener('click', closeDepAccountModal);
+$('depBank').addEventListener('change', () => {
+  // 名前が空か、銀行名のままなら、選んだ銀行の名前を入れておく
+  const name = $('depName').value.trim();
+  if (!name || Object.values(BANK_LABELS).includes(name)) {
+    $('depName').value = $('depBank').value === 'other' ? '' : BANK_LABELS[$('depBank').value];
+  }
+});
+$('depAccountForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = { bank: $('depBank').value, name: $('depName').value.trim() };
+  if (!body.name) { alert('口座の名前を入れてください'); return; }
+  const btn = $('depAccountSave'); btn.disabled = true;
+  try {
+    if (editingDepId) await API.put(`/deposit-accounts/${editingDepId}`, body);
+    else              await API.post('/deposit-accounts', body);
+    closeDepAccountModal();
+    await reloadDeposits();
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; }
+});
+
+// 残高の手入力
+let balanceDepId = null;
+function openDepBalanceModal(a) {
+  balanceDepId = a.id;
+  $('depBalanceTitle').textContent = `残高を入力（${a.name}）`;
+  $('depBalDate').value = todayLocal();
+  $('depBalAmount').value = '';
+  $('depBalMemo').value = '';
+  $('depBalanceModal').classList.add('open');
+  setTimeout(() => $('depBalAmount').focus(), 50);
+}
+function closeDepBalanceModal() { $('depBalanceModal').classList.remove('open'); balanceDepId = null; }
+$('depBalanceCancel').addEventListener('click', closeDepBalanceModal);
+$('depBalanceForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const date = $('depBalDate').value;
+  const balance = Number($('depBalAmount').value);
+  if (!date) { alert('日付を入れてください'); return; }
+  if ($('depBalAmount').value === '' || !Number.isInteger(balance)) { alert('残高は整数の円で入れてください'); return; }
+  const btn = $('depBalanceSave'); btn.disabled = true;
+  try {
+    await API.post(`/deposit-accounts/${balanceDepId}/entries`, { date, balance, description: $('depBalMemo').value.trim() });
+    closeDepBalanceModal();
+    await reloadDeposits();
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; }
+});
+
+// ─── CSV の読み取り ────────────────────────────────────────────────────────────
+// 文字コード（UTF-8 / Shift_JIS）を判定し、見出しの行と列を選んでもらって明細にする。
+
+function decodeCsv(buf) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, ''); }
+  catch { return new TextDecoder('shift_jis').decode(buf); }
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); rows.push(row); row = []; field = '';
+    } else field += c;
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows.map(r => r.map(s => s.trim())).filter(r => r.some(s => s !== ''));
+}
+
+function parseCsvDate(s) {
+  const t = String(s ?? '').normalize('NFKC').trim();
+  let m = t.match(/^(\d{4})[\/\-.年](\d{1,2})[\/\-.月](\d{1,2})/) || t.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (!m) return null;
+  const [y, mo, d] = [+m[1], +m[2], +m[3]];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function parseYen(s) {
+  let t = String(s ?? '').normalize('NFKC').replace(/[,\s円¥\\]/g, '');
+  if (t === '' || t === '-') return null;
+  let neg = false;
+  if (/^[△▲]/.test(t)) { neg = true; t = t.slice(1); }
+  if (!/^[+-]?\d+(\.\d+)?$/.test(t)) return NaN;
+  const n = Math.round(Number(t));
+  return neg ? -n : n;
+}
+
+let csvState = null;   // { account, rows }
+
+function openCsvModal(a) {
+  csvState = { account: a, rows: [] };
+  $('csvTitle').textContent = `CSV を取り込む（${a.name}）`;
+  $('csvFile').value = '';
+  $('csvMapping').classList.add('hidden');
+  $('csvPreview').innerHTML = '';
+  $('csvImportBtn').disabled = true;
+  $('csvModal').classList.add('open');
+}
+function closeCsvModal() { $('csvModal').classList.remove('open'); csvState = null; }
+$('csvCancel').addEventListener('click', closeCsvModal);
+
+$('csvFile').addEventListener('change', async () => {
+  const file = $('csvFile').files[0];
+  if (!file || !csvState) return;
+  if (file.size > 5 * 1024 * 1024) { alert('ファイルが大きすぎます（5MB まで）'); return; }
+  csvState.rows = parseCsv(decodeCsv(await file.arrayBuffer()));
+  if (!csvState.rows.length) { alert('CSV の中身を読めませんでした'); return; }
+  const rows = csvState.rows;
+  // 見出しの行の候補：最初の 15 行
+  $('csvHeaderRow').innerHTML = rows.slice(0, 15).map((r, i) =>
+    `<option value="${i}">${i + 1}行目：${escHtml(r.join(' / ').slice(0, 60))}</option>`).join('');
+  $('csvHeaderRow').value = String(guessHeaderRow(rows, csvState.account.csv_mapping));
+  fillCsvColumns(true);
+  $('csvMapping').classList.remove('hidden');
+});
+
+// 前回の設定（見出しの名前）があればその行、なければ「次の行が日付で始まる行」を見出しとみなす
+function guessHeaderRow(rows, mappingJson) {
+  const saved = (() => { try { return JSON.parse(mappingJson || 'null'); } catch { return null; } })();
+  const limit = Math.min(rows.length, 15);
+  if (saved?.date) {
+    for (let i = 0; i < limit; i++) if (rows[i].includes(saved.date) && rows[i].includes(saved.balance)) return i;
+  }
+  for (let i = 0; i < limit - 1; i++) {
+    if (!rows[i].some(c => parseCsvDate(c)) && rows[i + 1].some(c => parseCsvDate(c))) return i;
+  }
+  return 0;
+}
+
+function fillCsvColumns(useSaved) {
+  const header = csvState.rows[+$('csvHeaderRow').value] || [];
+  const opts = '<option value="">（なし）</option>' +
+    header.map((h, i) => `<option value="${i}">${escHtml(h || `${i + 1}列目`)}</option>`).join('');
+  document.querySelectorAll('#csvMapping .csv-col').forEach(sel => { sel.innerHTML = opts; });
+  const saved = useSaved ? (() => { try { return JSON.parse(csvState.account.csv_mapping || 'null'); } catch { return null; } })() : null;
+  // 「入出金」は 1 つの列（＋−）なので、入金・出金の列の候補からは外す
+  const find = (savedName, re, skip = null) => {
+    if (savedName) { const i = header.indexOf(savedName); if (i >= 0) return String(i); }
+    const i = header.findIndex(h => re.test(h) && !(skip && skip.test(h)));
+    return i >= 0 ? String(i) : '';
+  };
+  $('csvColDate').value    = find(saved?.date,    /日付|取引日|年月日|日時/);
+  $('csvColBalance').value = find(saved?.balance, /残高/);
+  $('csvColIn').value      = find(saved?.in,      /入金|預入|お預入|受入/, /入出金/);
+  $('csvColOut').value     = find(saved?.out,     /出金|引出|お引出|支払/, /入出金/);
+  $('csvColAmount').value  = find(saved?.amount,  /^(取引)?金額|入出金/);
+  $('csvColDesc').value    = find(saved?.desc,    /摘要|内容|取引先|お取引内容|明細/);
+  const mode = saved?.mode || ($('csvColIn').value || $('csvColOut').value ? 'split' : 'signed');
+  $('csvAmountMode').value = mode;
+  updateCsvMode();
+}
+
+function updateCsvMode() {
+  const split = $('csvAmountMode').value === 'split';
+  $('csvSplitCols').classList.toggle('hidden', !split);
+  $('csvSignedCols').classList.toggle('hidden', split);
+  updateCsvPreview();
+}
+
+$('csvHeaderRow').addEventListener('change', () => fillCsvColumns(false));
+$('csvAmountMode').addEventListener('change', updateCsvMode);
+document.querySelectorAll('#csvMapping .csv-col').forEach(sel => sel.addEventListener('change', updateCsvPreview));
+
+// 選んだ列で明細を作る。読めない行は数えて飛ばす
+function buildCsvEntries() {
+  const col = id => $(id).value === '' ? -1 : +$(id).value;
+  const c = { date: col('csvColDate'), bal: col('csvColBalance'), in: col('csvColIn'),
+              out: col('csvColOut'), amt: col('csvColAmount'), desc: col('csvColDesc') };
+  const split = $('csvAmountMode').value === 'split';
+  if (c.date < 0 || c.bal < 0) return { error: '日付と残高の列を選んでください' };
+  if (split ? (c.in < 0 && c.out < 0) : c.amt < 0) return { error: '入出金の列を選んでください' };
+  const start = +$('csvHeaderRow').value + 1;
+  const entries = [];
+  let skipped = 0;
+  for (const r of csvState.rows.slice(start)) {
+    const date = parseCsvDate(r[c.date]);
+    const balance = parseYen(r[c.bal]);
+    let amount;
+    if (split) {
+      const i = c.in >= 0 ? parseYen(r[c.in]) : null;
+      const o = c.out >= 0 ? parseYen(r[c.out]) : null;
+      amount = (Number.isNaN(i) || Number.isNaN(o)) ? NaN : (i ?? 0) - Math.abs(o ?? 0);
+    } else {
+      amount = parseYen(r[c.amt]);
+    }
+    if (!date || balance == null || Number.isNaN(balance) || amount == null || Number.isNaN(amount)) { skipped++; continue; }
+    entries.push({ date, amount, balance, description: c.desc >= 0 ? (r[c.desc] || '') : '' });
+  }
+  // 新しい順に並んだ CSV は古い順に直す（同じ日の中の順番もそのまま逆にする）
+  if (entries.length > 1 && entries[0].date > entries[entries.length - 1].date) entries.reverse();
+  const header = csvState.rows[start - 1] || [];
+  const name = i => i >= 0 ? header[i] : null;
+  const mapping = { mode: split ? 'split' : 'signed', date: name(c.date), balance: name(c.bal),
+                    in: name(c.in), out: name(c.out), amount: name(c.amt), desc: name(c.desc) };
+  return { entries, skipped, mapping };
+}
+
+function updateCsvPreview() {
+  if (!csvState?.rows.length) return;
+  const r = buildCsvEntries();
+  const btn = $('csvImportBtn');
+  if (r.error) { $('csvPreview').innerHTML = `<p class="csv-msg">${escHtml(r.error)}</p>`; btn.disabled = true; return; }
+  const { entries, skipped } = r;
+  if (!entries.length) {
+    $('csvPreview').innerHTML = `<p class="csv-msg">読める明細がありません。見出しの行と列を確かめてください。</p>`;
+    btn.disabled = true; return;
+  }
+  const first = entries[0].date, last = entries[entries.length - 1].date;
+  const sample = entries.slice(-5).reverse();
+  $('csvPreview').innerHTML = `
+    <p class="csv-msg ok">${fmt(entries.length)}件の明細を読めました（${fmtYmd(first)}〜${fmtYmd(last)}）${skipped ? `。読めなかった ${fmt(skipped)} 行は飛ばします` : ''}</p>
+    <table class="dep-entries"><thead><tr><th>日付</th><th>内容</th><th class="num">入出金</th><th class="num">残高</th></tr></thead>
+    <tbody>${sample.map(e => `<tr><td>${fmtMd(e.date)}</td><td class="dep-desc">${escHtml(e.description)}</td>
+      <td class="num ${signCls(e.amount)}">${signedYen(e.amount)}</td><td class="num">${fmtYen(e.balance)}</td></tr>`).join('')}</tbody></table>
+    <p class="field-hint">新しい5件を表示しています。前に取り込んだ明細と同じものは二重に入りません。</p>`;
+  btn.disabled = false;
+}
+
+$('csvImportBtn').addEventListener('click', async () => {
+  if (!csvState) return;
+  const r = buildCsvEntries();
+  if (r.error || !r.entries.length) return;
+  const btn = $('csvImportBtn');
+  btn.disabled = true; btn.textContent = '取り込み中…';
+  try {
+    const res = await API.post(`/deposit-accounts/${csvState.account.id}/import`,
+      { entries: r.entries, csv_mapping: r.mapping });
+    const id = csvState.account.id;
+    closeCsvModal();
+    alert(`${fmt(res.inserted)}件を取り込みました${res.skipped ? `（取り込み済みの ${fmt(res.skipped)}件は飛ばしました）` : ''}`);
+    await reloadDeposits();
+    openDepositDrawer(id);
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; btn.textContent = '取り込む'; }
+});
+
+// ─── 折れ線グラフ（総資産・預金残高の推移）────────────────────────────────────
+// 1 本の線。タップ／マウスを重ねると、その日の値を出す。
+
+function lineChart(el, points, { label }) {
+  if (!el) return;
+  if (points.length < 2) {
+    el.innerHTML = `<p class="chart-empty">${points.length ? `${fmtYmd(points[0].date)}：${fmtYen(points[0].value)}<br>` : ''}2日分たまると推移のグラフが出ます。</p>`;
+    return;
+  }
+  const W = 600, H = 200, padL = 8, padR = 8, padT = 16, padB = 22;
+  const t = p => Date.parse(p.date);
+  const t0 = t(points[0]), t1 = t(points[points.length - 1]);
+  const vals = points.map(p => p.value);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  const x = p => padL + (t(p) - t0) / (t1 - t0) * (W - padL - padR);
+  const y = v => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${x(p).toFixed(1)},${y(p.value).toFixed(1)}`).join('');
+  const area = `${path}L${x(points[points.length - 1]).toFixed(1)},${H - padB}L${x(points[0]).toFixed(1)},${H - padB}Z`;
+  const last = points[points.length - 1];
+  el.innerHTML = `
+    <div class="chart-wrap">
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="chart-svg" aria-label="${escHtml(label)}の推移">
+        <line x1="${padL}" x2="${W - padR}" y1="${H - padB}" y2="${H - padB}" class="chart-axis"/>
+        <path d="${area}" class="chart-area"/>
+        <path d="${path}" class="chart-line" vector-effect="non-scaling-stroke"/>
+        <line class="chart-cross hidden" y1="${padT}" y2="${H - padB}" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <span class="chart-dot" style="left:${x(last) / W * 100}%;top:${y(last.value) / H * 100}%"></span>
+      <span class="chart-dot chart-hover-dot hidden"></span>
+      <div class="chart-tip hidden"></div>
+      <div class="chart-xlabels"><span>${fmtYmd(points[0].date)}</span><span>${fmtYmd(last.date)}</span></div>
+    </div>`;
+  const wrap = el.querySelector('.chart-wrap');
+  const svg = el.querySelector('svg');
+  const cross = el.querySelector('.chart-cross');
+  const dot = el.querySelector('.chart-hover-dot');
+  const tip = el.querySelector('.chart-tip');
+  const show = clientX => {
+    const r = svg.getBoundingClientRect();
+    const px = (clientX - r.left) / r.width * W;
+    let best = points[0];
+    for (const p of points) if (Math.abs(x(p) - px) < Math.abs(x(best) - px)) best = p;
+    const bx = x(best);
+    cross.setAttribute('x1', bx); cross.setAttribute('x2', bx);
+    cross.classList.remove('hidden');
+    dot.style.left = `${bx / W * 100}%`; dot.style.top = `${y(best.value) / H * 100}%`;
+    dot.classList.remove('hidden');
+    tip.innerHTML = `<span class="chart-tip-date">${fmtYmd(best.date)}</span><span class="chart-tip-value">${fmtYen(best.value)}</span>`;
+    tip.classList.remove('hidden');
+    const left = bx / W * r.width;
+    tip.style.left = `${Math.min(Math.max(left, 60), r.width - 60)}px`;
+  };
+  const hide = () => { cross.classList.add('hidden'); dot.classList.add('hidden'); tip.classList.add('hidden'); };
+  wrap.addEventListener('pointermove', e => show(e.clientX));
+  wrap.addEventListener('pointerdown', e => show(e.clientX));
+  wrap.addEventListener('pointerleave', hide);
+}
+
+// ─── ホーム（ダッシュボード）─────────────────────────────────────────────────
+// 数字を見せるだけ。売買のすすめは出さない。
+
+// 内訳の並び（色はこの順で固定。並びは金額によらない）
+const DASH_GROUPS = [
+  { key: 'onkabu',   label: '恩株（買い増し・待ち）' },
+  { key: 'achieved', label: '恩株化' },
+  { key: 'income',   label: '配当・優待' },
+  { key: 'long',     label: '長期' },
+  { key: 'deposit',  label: '預金' },
+];
+
+function holdingGroup(h) {
+  if (h.purpose === 'onkabu') return h.onkabu_stage === 'achieved' ? 'achieved' : 'onkabu';
+  return h.purpose === 'income' ? 'income' : 'long';
+}
+
+// 株価がそろったかどうかと、合計
+function dashboardFigures() {
+  const anyLoad = holdings.some(h => loading.has(h.code));
+  const missing = holdings.some(h => scraped[h.code]?.closingPrice == null);
+  const groups = Object.fromEntries(DASH_GROUPS.map(g => [g.key, 0]));
+  let stockValue = 0, stockCost = 0;
+  for (const h of holdings) {
+    const v = holdingValues(h);
+    stockCost += v.cost;
+    if (v.value != null) { stockValue += v.value; groups[holdingGroup(h)] += v.value; }
+  }
+  const deposit = depositTotal();
+  groups.deposit = deposit;
+  return { ready: holdingsLoaded && depositsLoaded && !anyLoad && !missing,
+           anyLoad: anyLoad || !holdingsLoaded || !depositsLoaded, stockValue, stockCost, deposit,
+           total: stockValue + deposit, groups };
+}
+
+let snapshotSavedToday = false;
+
+function renderDashboard() {
+  if (!$('dashTotal')) return;
+  const f = dashboardFigures();
+  const wait = f.anyLoad ? '読込中…' : (!f.ready ? '株価取得待ち' : null);
+
+  $('dashTotal').textContent = wait ?? fmtYen(f.total);
+  // 前回の記録（今日より前）との差
+  const today = todayLocal();
+  const prev = [...snapshots].reverse().find(s => s.date < today);
+  if (!wait && prev) {
+    const diff = f.total - (prev.stock_value + prev.deposit_value);
+    $('dashTotalSub').innerHTML = `前回の記録（${fmtYmd(prev.date)}）から <span class="${signCls(diff)}">${signedYen(diff)}</span>`;
+  } else {
+    $('dashTotalSub').textContent = wait ? '' : `株 ${fmtYen(f.stockValue)} ＋ 預金 ${fmtYen(f.deposit)}`;
+  }
+
+  // 内訳の帯と一覧
+  const shown = DASH_GROUPS.map((g, i) => ({ ...g, slot: i + 1, value: f.groups[g.key] }));
+  const sum = shown.reduce((s, g) => s + g.value, 0);
+  $('dashBar').innerHTML = (!wait && sum > 0)
+    ? shown.filter(g => g.value > 0).map(g =>
+        `<span class="dash-seg slot-${g.slot}" style="flex-grow:${g.value}" title="${escHtml(g.label)} ${fmtYen(g.value)}"></span>`).join('')
+    : '';
+  $('dashBreakdown').innerHTML = shown.map(g => `
+    <li class="${g.value > 0 ? '' : 'is-zero'}">
+      <span class="dash-swatch slot-${g.slot}"></span>
+      <span class="dash-legend-label">${g.label}</span>
+      <span class="dash-legend-value">${g.key !== 'deposit' && wait ? '—' : fmtYen(g.value)}</span>
+      <span class="dash-legend-pct">${!wait && sum > 0 ? `${(g.value / sum * 100).toFixed(1)}%` : ''}</span>
+    </li>`).join('');
+
+  // 株の合計
+  const pl = f.stockValue - f.stockCost;
+  $('dashStockValue').textContent = wait ?? fmtYen(f.stockValue);
+  $('dashStockCost').textContent  = holdings.length ? fmtYen(f.stockCost) : '—';
+  $('dashStockPl').textContent    = wait ?? signedYen(pl);
+  $('dashStockPl').className      = `dash-kpi-value ${wait ? '' : signCls(pl)}`;
+
+  // 推移（今日の値は記録前でも線に含める）
+  const points = snapshots.filter(s => s.date !== today)
+    .map(s => ({ date: s.date, value: s.stock_value + s.deposit_value }));
+  if (!wait) points.push({ date: today, value: f.total });
+  lineChart($('dashTrend'), points, { label: '総資産' });
+
+  if (!wait && !snapshotSavedToday && depositsLoaded && (holdings.length || depAccounts.length)) saveSnapshot(f);
+}
+
+// 株価がそろったら今日の値を 1 回だけ記録する（同じ日は上書き）
+async function saveSnapshot(f) {
+  snapshotSavedToday = true;
+  const detail = { groups: f.groups,
+    accounts: depAccounts.map(a => ({ id: a.id, name: a.name, balance: a.balance ?? 0 })) };
+  try {
+    await API.post('/snapshots', { stock_value: f.stockValue, stock_cost: f.stockCost, deposit_value: f.deposit, detail });
+    snapshots = await API.get('/snapshots');
+  } catch { snapshotSavedToday = false; }
+}
+
+let depositsLoaded = false;
+async function loadDashboardData() {
+  [depAccounts, snapshots] = await Promise.all([API.get('/deposit-accounts'), API.get('/snapshots')]);
+  depositsLoaded = true;
+  renderDeposits();
+  renderDashboard();
+}
+
 // ─── アプリとしてインストールできるようにする（Service Worker 登録）──────────
 
 if ('serviceWorker' in navigator) {
@@ -1960,8 +2519,13 @@ if ('serviceWorker' in navigator) {
 
 // ─── 初期化 ────────────────────────────────────────────────────────────────────
 
+switchSection('home');
 loadAll().catch(err => {
   $('tableBody').innerHTML = `<tr class="empty-row"><td colspan="14"><span class="empty-icon">⚠️</span>読み込み失敗: ${escHtml(err.message)}</td></tr>`;
+  $('dashTotal').textContent = '読み込み失敗';
+});
+loadDashboardData().catch(err => {
+  $('depList').innerHTML = `<div class="dep-empty">読み込み失敗: ${escHtml(err.message)}</div>`;
 });
 
 // ─── ログイン中の表示 ──────────────────────────────────────────────────────────

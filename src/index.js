@@ -8,6 +8,7 @@ import { runOnkabuCheck, sendLine } from './onkabu-notify.js';
 import { tseClosedReason } from './market-calendar.js';
 import { updateHistory, predictNextExpiry, todayJst } from './benefit-expiry.js';
 import { runBenefitCheck, upcomingBenefits, buildBenefitSection } from './benefit-notify.js';
+import { handleDepositApi } from './deposits.js';
 
 // 優待期限チェックの cron（毎日 8:00 JST）。wrangler.toml の [triggers] と合わせること
 const BENEFIT_CRON = '0 23 * * *';
@@ -461,6 +462,12 @@ async function scrapeIncentiveInfo(code, shares) {
 
 async function handleApi(request, env, path) {
   const method = request.method;
+
+  // 預金・総資産の記録（src/deposits.js）
+  if (path.startsWith('/api/deposit') || path === '/api/snapshots') {
+    const res = await handleDepositApi(request, env, path);
+    if (res) return res;
+  }
 
   // GET /api/stocks
   if (path === '/api/stocks' && method === 'GET') {
