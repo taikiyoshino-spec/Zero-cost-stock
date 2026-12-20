@@ -201,11 +201,15 @@ function getLots(stock) {
   return [];
 }
 
+// 口座ごとの内訳に付く証券会社（証券会社の CSV で取り込んだ分）
+const LOT_BROKERS = { sbi: 'SBI', rakuten: '楽天' };
+
 function createLotRow(lot = {}) {
   const isNisa = (lot.is_nisa ?? 1) !== 0;
   const div = document.createElement('div');
   div.className = 'lot-row';
-  div.innerHTML = `
+  if (LOT_BROKERS[lot.broker]) div.dataset.broker = lot.broker;
+  div.innerHTML = `${LOT_BROKERS[lot.broker] ? `<span class="lot-broker">${LOT_BROKERS[lot.broker]}</span>` : ''}
     <button type="button" class="lot-nisa-chip" data-nisa="${isNisa ? 1 : 0}">${isNisa ? 'NISA' : '非NISA'}</button>
     <input type="number" class="lot-shares-input" placeholder="保有数" min="0" step="100" value="${lot.current_shares || ''}">
     <span class="lot-unit">株</span>
@@ -1136,7 +1140,7 @@ $('drawerActions').addEventListener('click', async e => {
 $('drawerClose').addEventListener('click', closeDrawer);
 drawerOverlay.addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeModal(); closeBenefitModal(); closeWatchModal(); closeHoldingModal(); closeDepAccountModal(); closeDepBalanceModal(); closeCsvModal(); closeDrawer(); }
+  if (e.key === 'Escape') { closeModal(); closeBenefitModal(); closeWatchModal(); closeHoldingModal(); closeDepAccountModal(); closeDepBalanceModal(); closeCsvModal(); closeStockCsvModal(); closeDrawer(); }
 });
 
 // ─── 優待期限 描画 ────────────────────────────────────────────────────────────
@@ -1928,7 +1932,8 @@ holdingForm.addEventListener('submit', async e => {
     if (!Number.isInteger(shares) || shares <= 0) { alert('保有数は1以上の整数で入力してください'); return; }
     if (av === '') { alert('取得単価を入力してください（恩株化した株は 0）'); return; }
     lots.push({ current_shares: shares, avg_acquisition_price: Number(av),
-                is_nisa: parseInt(row.querySelector('.lot-nisa-chip').dataset.nisa) });
+                is_nisa: parseInt(row.querySelector('.lot-nisa-chip').dataset.nisa),
+                ...(row.dataset.broker ? { broker: row.dataset.broker } : {}) });
   }
   if (lots.length === 0) { alert('保有数と取得単価を入力してください'); return; }
   const purpose = $('hFieldPurpose').value;
@@ -2510,6 +2515,191 @@ async function loadDashboardData() {
   renderDeposits();
   renderDashboard();
 }
+
+// ─── 証券会社の保有一覧 CSV ─────────────────────────────────────────────────────
+// SBI証券・楽天証券から書き出した保有一覧を画面の中で読み、銘柄ごとの株数・平均取得単価・NISAかどうかにまとめる。
+// どの内訳を置き換えるかはサーバーが決め、取り込む前に差分（dry_run）を見せる。
+
+const BROKER_LABELS = { sbi: 'SBI証券', rakuten: '楽天証券' };
+let stockCsvState = null;   // { items, skipped, foundHeader, changes }
+
+// 株数・単価（小数あり）。空や「-」は null、読めないものは NaN
+function parseNum(s) {
+  const t = String(s ?? '').normalize('NFKC').replace(/[,\s円株口¥\\]/g, '');
+  if (t === '' || /^-+$/.test(t)) return null;
+  return /^[+-]?\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+}
+
+function findCsvCol(cells, re, not) {
+  return cells.findIndex(c => re.test(c) && !(not && not.test(c)));
+}
+
+// 見出しの行（コード・数量・取得単価のある行）を探し、その下の行を読む。
+// SBI証券のように「特定預り」「NISA預り」などの区切りごとに見出しが繰り返される形にも合わせる。
+function parseBrokerCsv(rows) {
+  const lots = new Map();   // "code|nisa" → { code, is_nisa, shares, cost }
+  const names = {};
+  const skipped = [];
+  let cols = null, section = '';
+  for (const r of rows) {
+    const cells = r.map(c => c.normalize('NFKC').trim());
+    const code = findCsvCol(cells, /コード|ティッカー/);
+    const sh   = findCsvCol(cells, /数量|保有数|株数/, /注文|売却|単位/);
+    const pr   = findCsvCol(cells, /取得単価|平均取得|取得価額|取得価格/, /金額|総額|合計/);
+    if (code >= 0 && sh >= 0 && pr >= 0) {
+      cols = { code, sh, pr, name: findCsvCol(cells, /^銘柄(名)?$|銘柄名/), acct: findCsvCol(cells, /口座|預り|預かり/) };
+      continue;
+    }
+    const m = cols && (cells[cols.code] || '').match(/^([0-9]{3}[0-9A-Z])(?![0-9A-Za-z])\s*(.*)$/);
+    if (!m) {
+      const joined = cells.join(' ');
+      if (/預り|預かり|口座|NISA|特定|一般/.test(joined)) section = joined;
+      continue;
+    }
+    const acct = cols.acct >= 0 ? (cells[cols.acct] || '') : '';
+    const where = acct || section;
+    if (/信用/.test(where)) continue;   // 信用取引の建玉は保有株に入れない
+    const name = ((cols.name >= 0 && cols.name !== cols.code ? cells[cols.name] : m[2]) || '').trim();
+    const label = `${m[1]} ${name}`.trim();
+    if (!/^\d{4}$/.test(m[1])) { skipped.push(`${label}（英字入りのコードは未対応）`); continue; }
+    const shares = parseNum(cells[cols.sh]), price = parseNum(cells[cols.pr]);
+    if (!Number.isInteger(shares) || shares <= 0 || !Number.isFinite(price) || price < 0) {
+      skipped.push(`${label}（株数か単価が読めません）`); continue;
+    }
+    const nisa = /NISA/i.test(where) ? 1 : 0;
+    const key = `${m[1]}|${nisa}`;
+    const cur = lots.get(key) || { code: m[1], is_nisa: nisa, shares: 0, cost: 0 };
+    cur.shares += shares;
+    cur.cost   += shares * price;
+    lots.set(key, cur);
+    if (name && !names[m[1]]) names[m[1]] = name;
+  }
+  const items = new Map();
+  for (const l of lots.values()) {
+    if (!items.has(l.code)) items.set(l.code, { code: l.code, company_name: names[l.code] || '', lots: [] });
+    items.get(l.code).lots.push({ current_shares: l.shares, is_nisa: l.is_nisa,
+      avg_acquisition_price: Math.round(l.cost / l.shares * 100) / 100 });
+  }
+  return { items: [...items.values()], skipped, foundHeader: !!cols };
+}
+
+function guessBroker(rows) {
+  const t = rows.slice(0, 40).flat().join(' ').normalize('NFKC');
+  if (/楽天|ティッカー/.test(t)) return 'rakuten';
+  if (/SBI|銘柄\(コード\)/.test(t)) return 'sbi';
+  return null;
+}
+
+function openStockCsvModal() {
+  stockCsvState = null;
+  $('scFile').value = '';
+  $('scPreview').innerHTML = '';
+  $('scImportBtn').disabled = true;
+  $('stockCsvModal').classList.add('open');
+}
+function closeStockCsvModal() { $('stockCsvModal').classList.remove('open'); stockCsvState = null; }
+$('stockCsvBtn').addEventListener('click', openStockCsvModal);
+$('scCancel').addEventListener('click', closeStockCsvModal);
+$('stockCsvModal').addEventListener('click', e => { if (e.target === $('stockCsvModal')) closeStockCsvModal(); });
+
+$('scFile').addEventListener('change', async () => {
+  const file = $('scFile').files[0];
+  if (!file) return;
+  const rows = parseCsv(decodeCsv(await file.arrayBuffer()));
+  const guess = guessBroker(rows);
+  if (guess) $('scBroker').value = guess;
+  stockCsvState = { ...parseBrokerCsv(rows), changes: null };
+  previewStockCsv();
+});
+$('scBroker').addEventListener('change', () => { if (stockCsvState) previewStockCsv(); });
+
+async function previewStockCsv() {
+  const st = stockCsvState;
+  const box = $('scPreview');
+  $('scImportBtn').disabled = true;
+  if (!st.items.length) {
+    box.innerHTML = `<div class="csv-msg">${st.foundHeader
+      ? '取り込める株が見つかりませんでした。'
+      : '見出しの行（銘柄コード・数量・取得単価）が見つかりませんでした。保有一覧（ポートフォリオ）の CSV か確かめてください。'}</div>`;
+    return;
+  }
+  box.innerHTML = '<div class="csv-msg ok">確かめています…</div>';
+  try {
+    const res = await API.post('/holdings/import', { broker: $('scBroker').value, items: st.items, dry_run: true });
+    if (stockCsvState !== st) return;
+    st.changes = res.changes;
+    renderStockCsvPreview();
+  } catch (err) {
+    if (stockCsvState === st) box.innerHTML = `<div class="csv-msg">${escHtml(err.message)}</div>`;
+  }
+}
+
+function renderStockCsvPreview() {
+  const st = stockCsvState;
+  const ch = st.changes;
+  const broker = BROKER_LABELS[$('scBroker').value];
+  const order = { new: 0, update: 1, error: 2, missing: 3, same: 4 };
+  const label = { new: '追加', update: '変わる', same: '変わらない', missing: 'CSV にない', error: '取り込めない' };
+  const count = k => ch.filter(c => c.status === k).length;
+  const fmtLot = x => x && x.shares
+    ? `${fmt(x.shares)}株<br>@${fmtUnitPrice(x.avg)}${x.nisa ? `<span class="sc-nisa">うちNISA ${fmt(x.nisa)}株</span>` : ''}`
+    : '—';
+  const rows = [...ch].sort((a, b) => order[a.status] - order[b.status] || a.code.localeCompare(b.code));
+  let html = `<div class="csv-msg ok">${escHtml(broker)}：${st.items.length}銘柄を読みました（追加 ${count('new')}・変わる ${count('update')}・変わらない ${count('same')}）</div>`;
+  if (st.skipped.length) {
+    html += `<div class="csv-msg">取り込まない行 ${st.skipped.length}件：${escHtml(st.skipped.slice(0, 5).join('、'))}${st.skipped.length > 5 ? ' ほか' : ''}</div>`;
+  }
+  html += `<p class="field-hint">「今」はアプリに入っている${escHtml(broker)}の分です（証券会社を付けていない手入力の分も含みます）。新しい銘柄は「長期」で追加されるので、恩株・配当優待は追加後に編集で分けてください。</p>`;
+  if (count('missing')) {
+    html += `<p class="field-hint">「CSV にない」は売った株か、別の証券会社で持っている株です。売った株だけ「消す」にチェックしてください。</p>`;
+  }
+  html += `<div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>銘柄</th><th class="num-cell">今</th><th class="num-cell">取り込み後</th></tr></thead><tbody>`;
+  for (const c of rows) {
+    const notes = [];
+    if (c.keep_cost) notes.push('恩株化なので単価は今のまま');
+    if (c.others) notes.push(`別の証券会社の ${fmt(c.others)}株はそのまま`);
+    if (c.message) notes.push(c.message);
+    const after = c.status === 'missing'
+      ? `<label class="sc-del"><input type="checkbox" class="sc-remove" data-code="${escHtml(c.code)}"> 消す</label>`
+      : fmtLot(c.after);
+    html += `<tr class="sc-row sc-${c.status}">
+      <td><span class="sc-code">${escHtml(c.code)}</span> ${escHtml(c.company_name || '')}
+        <span class="sc-badge sc-b-${c.status}">${label[c.status]}</span>
+        ${notes.map(n => `<span class="sc-note">${escHtml(n)}</span>`).join('')}</td>
+      <td class="num-cell">${fmtLot(c.before)}</td>
+      <td class="num-cell">${after}</td></tr>`;
+  }
+  html += '</tbody></table></div>';
+  $('scPreview').innerHTML = html;
+  $('scImportBtn').disabled = !ch.some(c => c.status === 'new' || c.status === 'update' || c.status === 'missing');
+}
+
+$('scImportBtn').addEventListener('click', async () => {
+  const st = stockCsvState;
+  if (!st?.changes) return;
+  const brokerKey = $('scBroker').value;
+  const remove_codes = [...document.querySelectorAll('#scPreview .sc-remove:checked')].map(i => i.dataset.code);
+  const n = st.changes.filter(c => c.status === 'new' || c.status === 'update').length;
+  if (n === 0 && remove_codes.length === 0) { alert('変わる銘柄がありません'); return; }
+  const parts = [];
+  if (n) parts.push(`${n}銘柄を追加・更新`);
+  if (remove_codes.length) parts.push(`${remove_codes.length}銘柄の${BROKER_LABELS[brokerKey]}の分を消し`);
+  if (!confirm(`${BROKER_LABELS[brokerKey]}の CSV の内容で、${parts.join('、')}ます。よろしいですか？`)) return;
+  const btn = $('scImportBtn');
+  btn.disabled = true;
+  try {
+    const res = await API.post('/holdings/import', { broker: brokerKey, items: st.items, remove_codes });
+    closeStockCsvModal();
+    await reloadHoldings();
+    const errs = res.changes.filter(c => c.status === 'error');
+    alert(errs.length
+      ? `取り込みました。次の銘柄は取り込めませんでした：\n${errs.map(c => `${c.code} ${c.message}`).join('\n')}`
+      : '取り込みました。');
+  } catch (err) {
+    alert(err.message);
+    btn.disabled = false;
+  }
+});
 
 // ─── アプリとしてインストールできるようにする（Service Worker 登録）──────────
 

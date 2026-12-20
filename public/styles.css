@@ -1268,4 +1268,31 @@ tbody tr:hover td.input-col {
 .csv-preview { margin-top: 4px; }
 .csv-msg { font-size: 13px; color: var(--danger); margin-bottom: 6px; }
 .csv-msg.ok { color: var(--success); font-weight: 700; }
+
+/* 証券会社の CSV 取り込み */
+.hs-tool-btn {
+  margin-left: auto; align-self: center;
+  background: var(--surface); color: var(--primary-dark);
+  border: 1px solid var(--primary-dark); border-radius: 6px;
+  padding: 4px 10px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.sc-table-wrap { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.sc-table { width: 100%; min-width: 0; table-layout: fixed; border-collapse: collapse; font-size: 12px; }
+.sc-table th:first-child, .sc-table td:first-child { width: 46%; white-space: normal; overflow-wrap: anywhere; }
+.sc-table th { position: sticky; top: 0; background: var(--surface); text-align: left; padding: 6px; border-bottom: 1px solid var(--border); font-weight: 700; color: var(--text-sub); }
+.sc-table th.num-cell { text-align: right; }
+.sc-table td { padding: 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.sc-table td.num-cell { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sc-code { font-weight: 700; }
+.sc-badge { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 8px; font-size: 10px; font-weight: 700; border: 1px solid currentColor; }
+.sc-b-new { color: var(--primary); }
+.sc-b-update { color: var(--warning, #b7791f); }
+.sc-b-same { color: var(--text-sub); }
+.sc-b-missing { color: var(--text-sub); }
+.sc-b-error { color: var(--danger); }
+.sc-same td { color: var(--text-sub); }
+.sc-note { display: block; font-size: 10px; color: var(--text-sub); }
+.sc-nisa { display: block; font-size: 10px; color: var(--text-sub); }
+.sc-del { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.lot-broker { font-size: 11px; font-weight: 700; color: var(--text-sub); flex-shrink: 0; }
 #csvFile { font-size: 13px; padding: 6px 0; border: none; }

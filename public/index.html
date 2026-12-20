@@ -280,6 +280,7 @@
         <span class="hs-label">損益</span>
         <span class="hs-value" id="hsProfit">—</span>
       </div>
+      <button type="button" class="hs-tool-btn" id="stockCsvBtn">📄 証券会社の CSV</button>
     </div>
     <main class="main-content">
       <div class="table-wrapper">
@@ -693,6 +694,32 @@
       <div class="form-actions">
         <button type="button" class="btn-cancel" id="csvCancel">キャンセル</button>
         <button type="button" class="btn-save" id="csvImportBtn" disabled>取り込む</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ 資産：証券会社の保有一覧 CSV 取り込みモーダル ══ -->
+  <div class="modal-overlay" id="stockCsvModal" role="dialog" aria-modal="true" aria-labelledby="stockCsvTitle">
+    <div class="modal-box csv-box">
+      <h2 class="modal-title" id="stockCsvTitle">証券会社の CSV を取り込む</h2>
+      <div class="form-row two-col">
+        <div class="form-group">
+          <label for="scBroker">証券会社</label>
+          <select id="scBroker">
+            <option value="sbi">SBI証券</option>
+            <option value="rakuten">楽天証券</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="scFile">保有一覧の CSV</label>
+          <input type="file" id="scFile" accept=".csv,text/csv">
+        </div>
+      </div>
+      <span class="field-hint">ファイルはこの画面の中で読み、銘柄コード・株数・平均取得単価・NISAかどうかだけを送ります。恩株などの分け方やメモは変わりません。</span>
+      <div class="csv-preview" id="scPreview"></div>
+      <div class="form-actions">
+        <button type="button" class="btn-cancel" id="scCancel">キャンセル</button>
+        <button type="button" class="btn-save" id="scImportBtn" disabled>取り込む</button>
       </div>
     </div>
   </div>

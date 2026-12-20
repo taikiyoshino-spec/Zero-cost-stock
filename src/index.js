@@ -789,6 +789,11 @@ async function handleApi(request, env, path) {
     return json(row);
   }
 
+  // POST /api/holdings/import（証券会社の保有一覧 CSV を画面で読んだ結果。dry_run なら差分だけ返す）
+  if (path === '/api/holdings/import' && method === 'POST') {
+    return importHoldings(await request.json(), env);
+  }
+
   // PUT /api/holdings/:id（送られた項目だけ変える）
   const holdUpdateMatch = path.match(/^\/api\/holdings\/(\d+)$/);
   if (holdUpdateMatch && method === 'PUT') {
@@ -927,6 +932,7 @@ function normalizeHolding(body, existing = null) {
     current_shares: Number(l.current_shares),
     avg_acquisition_price: Number(l.avg_acquisition_price),
     is_nisa: Number(l.is_nisa) === 1 ? 1 : 0,
+    ...(BROKERS[l.broker] ? { broker: l.broker } : {}),
   }));
   for (const l of lots) {
     if (!Number.isInteger(l.current_shares) || l.current_shares <= 0) return '保有数は1以上の整数で入力してください';
@@ -959,6 +965,109 @@ function normalizeHolding(body, existing = null) {
 
 const holdingBinds = h => [h.company_name, h.shares, h.avg_price, h.purpose, h.onkabu_stage, h.lots,
   h.on_kabu_shares, h.benefit_months, h.dividend_months, h.dividend_yield, h.memo];
+
+// 口座ごとの内訳（lots）に付ける証券会社
+const BROKERS = { sbi: 'SBI証券', rakuten: '楽天証券' };
+
+/**
+ * 証券会社の保有一覧で、その証券会社の分の内訳を置き換える。
+ * - 証券会社が付いていない内訳（手入力）は、取り込んだ証券会社の分とみなして置き換える
+ * - 別の証券会社の内訳はそのまま残す
+ * - 恩株化した銘柄は、取得単価を今のまま（元本回収済みの 0 円など）にして株数だけ変える
+ * - CSV にない銘柄は、remove_codes で指定されたものだけ、その分を消す（内訳が無くなれば行ごと消す）
+ * - 新しい銘柄は「長期」で追加する
+ */
+async function importHoldings(body, env) {
+  const broker = body?.broker;
+  if (!BROKERS[broker]) return err('証券会社の指定が正しくありません');
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (items.length === 0) return err('取り込める銘柄がありません');
+  if (items.length > 500) return err('銘柄が多すぎます（500件まで）');
+  const remove = new Set((Array.isArray(body.remove_codes) ? body.remove_codes : []).map(String));
+  const dry = body.dry_run === true;
+
+  const incoming = new Map();
+  for (const it of items) {
+    const code = String(it?.code ?? '');
+    if (!/^\d{4}$/.test(code)) return err(`証券コードが正しくありません: ${code.slice(0, 10)}`);
+    if (incoming.has(code)) return err(`同じ銘柄が2回あります: ${code}`);
+    if (!Array.isArray(it.lots) || it.lots.length === 0 || it.lots.length > 10) return err(`${code} の株数が正しくありません`);
+    incoming.set(code, {
+      name: String(it.company_name ?? '').slice(0, 100),
+      lots: it.lots.map(l => ({ current_shares: Number(l.current_shares),
+        avg_acquisition_price: Number(l.avg_acquisition_price), is_nisa: Number(l.is_nisa) === 1 ? 1 : 0, broker })),
+    });
+  }
+
+  const sumOf = ls => ls.reduce((a, l) => a + (Number(l.current_shares) || 0), 0);
+  const avgOf = ls => {
+    const s = sumOf(ls);
+    return s ? ls.reduce((a, l) => a + (Number(l.current_shares) || 0) * (Number(l.avg_acquisition_price) || 0), 0) / s : 0;
+  };
+  const nisaOf = ls => sumOf(ls.filter(l => Number(l.is_nisa) === 1));
+  const summary = ls => ({ shares: sumOf(ls), avg: avgOf(ls), nisa: nisaOf(ls) });
+
+  const updateSql = `UPDATE holdings SET company_name = ?1, shares = ?2, avg_price = ?3, purpose = ?4, onkabu_stage = ?5,
+    lots = ?6, on_kabu_shares = ?7, benefit_months = ?8, dividend_months = ?9, dividend_yield = ?10,
+    memo = ?11, updated_at = datetime('now') WHERE id = ?12`;
+  const { results: rows } = await env.DB.prepare('SELECT * FROM holdings ORDER BY created_at ASC').all();
+  const changes = [], stmts = [];
+
+  for (const h of rows) {
+    let lots;
+    try { lots = JSON.parse(h.lots || '[]'); } catch { lots = []; }
+    if (!Array.isArray(lots)) lots = [];
+    const others = lots.filter(l => l.broker && l.broker !== broker);
+    const mine   = lots.filter(l => !l.broker || l.broker === broker);
+    const inc = incoming.get(h.code);
+    const before = summary(mine);
+    const base = { code: h.code, company_name: h.company_name || inc?.name || '',
+                   purpose: h.purpose, onkabu_stage: h.onkabu_stage, before, others: sumOf(others) };
+
+    if (inc) {
+      incoming.delete(h.code);
+      const keepCost = h.purpose === 'onkabu' && h.onkabu_stage === 'achieved';
+      const newMine = keepCost ? inc.lots.map(l => ({ ...l, avg_acquisition_price: before.avg })) : inc.lots;
+      const after = summary(newMine);
+      const v = normalizeHolding({ lots: [...others, ...newMine],
+                                   ...(h.company_name ? {} : { company_name: inc.name }) }, h);
+      if (typeof v === 'string') { changes.push({ ...base, status: 'error', message: v, after }); continue; }
+      const same = before.shares === after.shares && before.nisa === after.nisa
+                && Math.abs(before.avg - after.avg) < 0.005;
+      changes.push({ ...base, status: same ? 'same' : 'update', after, keep_cost: keepCost });
+      stmts.push(env.DB.prepare(updateSql).bind(...holdingBinds(v), h.id));
+    } else if (mine.length) {
+      const del = remove.has(h.code);
+      if (!del) { changes.push({ ...base, status: 'missing', after: before }); continue; }
+      if (others.length === 0) {
+        changes.push({ ...base, status: 'missing', removed: true, delete_row: true, after: summary([]) });
+        stmts.push(env.DB.prepare('DELETE FROM holdings WHERE id = ?').bind(h.id));
+        continue;
+      }
+      const v = normalizeHolding({ lots: others }, h);
+      if (typeof v === 'string') { changes.push({ ...base, status: 'error', message: v, after: before }); continue; }
+      changes.push({ ...base, status: 'missing', removed: true, after: summary([]) });
+      stmts.push(env.DB.prepare(updateSql).bind(...holdingBinds(v), h.id));
+    }
+  }
+
+  for (const [code, inc] of incoming) {
+    const after = summary(inc.lots);
+    const base = { code, company_name: inc.name, purpose: 'long', onkabu_stage: null,
+                   before: summary([]), others: 0, after };
+    const v = normalizeHolding({ lots: inc.lots, company_name: inc.name, purpose: 'long' }, null);
+    if (typeof v === 'string') { changes.push({ ...base, status: 'error', message: v }); continue; }
+    changes.push({ ...base, status: 'new' });
+    stmts.push(env.DB.prepare(`
+      INSERT INTO holdings (code, company_name, shares, avg_price, purpose, onkabu_stage, lots,
+                            on_kabu_shares, benefit_months, dividend_months, dividend_yield, memo)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+    `).bind(code, ...holdingBinds(v)));
+  }
+
+  if (!dry && stmts.length) await env.DB.batch(stmts);
+  return json({ dry_run: dry, broker, changes });
+}
 
 async function fetchClosingPrice(code) {
   try {
