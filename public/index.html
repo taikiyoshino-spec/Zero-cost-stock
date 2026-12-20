@@ -288,6 +288,73 @@
     </main>
   </div>
 
+  <!-- ══ 資産（保有株）タブ ══ -->
+  <div id="tab-holdings" class="tab-panel hidden">
+    <div class="holdings-summary">
+      <div class="hs-item">
+        <span class="hs-label">評価額</span>
+        <span class="hs-value" id="hsValue">—</span>
+      </div>
+      <div class="hs-item">
+        <span class="hs-label">取得額</span>
+        <span class="hs-value" id="hsCost">—</span>
+      </div>
+      <div class="hs-item">
+        <span class="hs-label">損益</span>
+        <span class="hs-value" id="hsProfit">—</span>
+      </div>
+    </div>
+    <main class="main-content">
+      <div class="table-wrapper">
+        <table id="holdingsTable">
+          <thead>
+            <tr>
+              <th class="th-code">コード</th>
+              <th class="th-name">会社名</th>
+              <th class="th-num">評価額</th>
+              <th class="th-num">損益</th>
+              <th class="th-num desktop-only">株価</th>
+              <th class="th-num desktop-only input-col">保有数</th>
+              <th class="th-num desktop-only input-col">取得平均単価</th>
+            </tr>
+          </thead>
+          <tbody id="holdingsTableBody"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- ══ 資産（保有株）モーダル ══ -->
+  <div class="modal-overlay" id="holdingModal" role="dialog" aria-modal="true" aria-labelledby="holdingModalTitle">
+    <div class="modal-box">
+      <h2 class="modal-title" id="holdingModalTitle">保有株 追加</h2>
+      <form id="holdingForm" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="hFieldCode">証券コード <span class="required">*</span></label>
+            <input type="text" id="hFieldCode" maxlength="4" pattern="\d{4}"
+                   placeholder="例: 7203" inputmode="numeric" required>
+            <div class="code-check" id="hCodeCheck" data-state="empty">4桁のコードを入れると銘柄名が出ます</div>
+          </div>
+        </div>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="hFieldShares">保有数 <span class="required">*</span></label>
+            <input type="number" id="hFieldShares" min="1" step="1" placeholder="例: 100" inputmode="numeric" required>
+          </div>
+          <div class="form-group">
+            <label for="hFieldAvg">取得平均単価 <span class="required">*</span></label>
+            <input type="number" id="hFieldAvg" min="0" step="any" placeholder="例: 1520.5" inputmode="decimal" required>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn-cancel" id="hCancelBtn">キャンセル</button>
+          <button type="submit" class="btn-save" id="hSaveBtn">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- ══ ウォッチリストパネル ══ -->
   <div id="tab-watch" class="tab-panel hidden">
     <main class="main-content">
@@ -487,6 +554,10 @@
     <button class="bottom-nav-btn" data-section="yuutai">
       <span class="bottom-nav-icon">🎁</span>
       <span>優待管理</span>
+    </button>
+    <button class="bottom-nav-btn" data-section="assets">
+      <span class="bottom-nav-icon">💼</span>
+      <span>資産</span>
     </button>
   </nav>
 

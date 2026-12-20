@@ -1065,3 +1065,46 @@ tbody tr:hover td.input-col {
 
 /* ボトムナビ3つ対応 */
 .bottom-nav { grid-template-columns: repeat(3, 1fr); }
+
+/* ─── 資産（保有株）──────────────────────────────────────────────────────────── */
+.holdings-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding: 10px 16px;
+  background: var(--primary-light);
+  border-bottom: 1px solid var(--border);
+}
+.hs-item { display: flex; align-items: baseline; gap: 8px; }
+.hs-label { font-size: 12px; font-weight: 700; color: var(--primary-dark); }
+.hs-value { font-size: 18px; font-weight: 700; color: var(--primary-dark); font-variant-numeric: tabular-nums; }
+.hs-value.pos { color: var(--success); }
+.hs-value.neg { color: var(--danger); }
+.pl-rate { display: block; font-size: 10px; font-weight: 400; }
+
+/* コード入力の下に出る銘柄名の確認表示 */
+.code-check {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  background: var(--bg, #f8fafc);
+  border: 1px dashed var(--border);
+}
+.code-check[data-state="ok"] {
+  color: var(--text);
+  background: var(--success-bg);
+  border: 1px solid var(--success);
+}
+.code-check[data-state="ok"] .cc-name { font-size: 15px; font-weight: 700; display: block; }
+.code-check[data-state="ok"] .cc-sub { font-size: 11px; color: var(--text-sub); }
+.code-check[data-state="ng"] {
+  color: var(--danger);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger);
+}
+
+/* 列が少ないので最小幅を外し、スマホでも損益まで横スクロールなしで見えるようにする */
+#holdingsTable { min-width: 0; }

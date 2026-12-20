@@ -45,6 +45,15 @@
 - 権利月は配当（🟢）と優待（⚪）の 2 段で表示。Yahoo!ファイナンスから自動取得できる
 - 恩株管理の銘柄からウォッチへ登録、ウォッチから購入検討へ登録ができる
 
+### 資産
+
+証券口座で持っている株を手入力し、評価額と損益をまとめて見る。
+
+- 入力するのは証券コード・保有数・取得平均単価の 3 つ。同じコードを登録し直すと上書き
+- コードを入れると銘柄名と株価が出るので、打ち間違いに気づける。見つからないコードは赤で知らせる
+- 一覧は評価額・損益（額と率）。上部に評価額・取得額・損益の合計。株価が取れていない銘柄があるときは合計を出さない
+- 恩株管理の銘柄とは連動しない（恩株の計算に使う株数・単価が知らないうちに変わらないようにするため）
+
 ### LINE 通知（恩株売値への到達）
 
 - 東証の営業日の 9:00〜15:30（日本時間）に 30 分ごと、恩株待ちの銘柄の株価を自動で確認する（Cloudflare の Cron Trigger）
@@ -149,6 +158,7 @@ Zero-cost-stock/
 | `benefit_expirations` | 優待期限 |
 | `benefit_templates` | 優待メモのテンプレートと直近 2 回の有効期限（銘柄ごと） |
 | `watchlist` | ウォッチ |
+| `holdings` | 資産（保有株） |
 | `onkabu_notify_state` | LINE 通知用：銘柄ごとの前回チェック結果と最終通知日時 |
 | `d1_migrations` | 適用済みマイグレーションの記録（wrangler が自動作成） |
 
@@ -169,6 +179,8 @@ Zero-cost-stock/
 | GET | `/api/benefit-templates/:code` | 銘柄の優待メモテンプレートと、予想した次の有効期限（`suggested_expires_at`） |
 | GET / POST | `/api/watchlist` | ウォッチの一覧・追加 |
 | PUT / DELETE | `/api/watchlist/:id` | ウォッチの更新・削除 |
+| GET / POST | `/api/holdings` | 保有株の一覧・追加（同じコードは上書き） |
+| PUT / DELETE | `/api/holdings/:id` | 保有株の更新・削除 |
 | GET | `/api/stock-data/:code` | 終値・会社名・利回り・配当予想を取得 |
 | GET | `/api/watch-info/:code` | 優待・配当の権利月を取得 |
 | GET | `/api/incentive-info/:code?shares=N` | 保有株数に応じた優待内容を取得 |

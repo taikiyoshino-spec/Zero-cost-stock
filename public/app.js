@@ -282,7 +282,7 @@ function calculateWaiting(stock, scraped) {
 
 // ─── アプリ状態 ───────────────────────────────────────────────────────────────
 
-let currentSection  = 'onkabu';   // 'onkabu' | 'yuutai'
+let currentSection  = 'onkabu';   // 'onkabu' | 'watch' | 'yuutai' | 'assets'
 let currentTab      = 'purchase';
 let currentOnkabuTab = 'purchase';
 let stocks          = [];
@@ -290,6 +290,7 @@ let waitingStocks   = [];
 let achievedStocks  = [];
 let benefits        = [];
 let watchlist       = [];
+let holdings        = [];
 let currentWatchTab = 'all';
 let currentWatchStatus = 'all';
 let scraped         = {};
@@ -311,7 +312,7 @@ function switchSection(section) {
   const subBar = document.querySelector('.sub-bar');
   const addBtn = $('addBtn');
 
-  ['tab-purchase','tab-waiting','tab-achieved','tab-benefit','tab-watch'].forEach(id => {
+  ['tab-purchase','tab-waiting','tab-achieved','tab-benefit','tab-watch','tab-holdings'].forEach(id => {
     const el = $(id); if (el) el.classList.add('hidden');
   });
   document.querySelectorAll('.tab-btn').forEach(b => {
@@ -328,6 +329,11 @@ function switchSection(section) {
     subBar.classList.remove('hidden');
     addBtn.querySelector('.label').textContent = 'ウォッチ追加';
     switchWatchTab(currentWatchTab);
+  } else if (section === 'assets') {
+    tabNav.classList.add('hidden');
+    subBar.classList.remove('hidden');
+    addBtn.querySelector('.label').textContent = '保有株追加';
+    $('tab-holdings').classList.remove('hidden');
   } else {
     tabNav.classList.add('hidden');
     subBar.classList.add('hidden');
@@ -398,7 +404,7 @@ async function fetchScraped(code, force = false) {
   }
 }
 
-function renderBoth() { renderPurchase(); renderWaiting(); renderAchieved(); renderBenefits(); renderWatchlist(); renderFetchIssues(); }
+function renderBoth() { renderPurchase(); renderWaiting(); renderAchieved(); renderBenefits(); renderWatchlist(); renderHoldings(); renderFetchIssues(); }
 
 // ─── データ取得の問題一覧 ─────────────────────────────────────────────────────
 
@@ -408,6 +414,7 @@ function trackedCodes() {
     ...waitingStocks.map(s => s.code),
     ...achievedStocks.map(s => s.code),
     ...watchlist.map(s => s.code),
+    ...holdings.map(s => s.code),
   ]);
 }
 
@@ -423,7 +430,8 @@ function collectFetchIssues() {
     if (loading.has(code)) messages = ['再取得中…'];
     const name = (s.companyName && s.companyName !== code)
       ? s.companyName
-      : (watchlist.find(w => w.code === code)?.company_name || '');
+      : (watchlist.find(w => w.code === code)?.company_name
+         || holdings.find(h => h.code === code)?.company_name || '');
     list.push({ code, name, messages });
   }
   return list;
@@ -630,21 +638,16 @@ function renderAchieved() {
 // ─── データ読み込み ───────────────────────────────────────────────────────────
 
 async function loadAll() {
-  [stocks, waitingStocks, achievedStocks, benefits, watchlist] = await Promise.all([
+  [stocks, waitingStocks, achievedStocks, benefits, watchlist, holdings] = await Promise.all([
     API.get('/stocks'),
     API.get('/waiting-stocks'),
     API.get('/achieved-stocks'),
     API.get('/benefits'),
     API.get('/watchlist'),
+    API.get('/holdings'),
   ]);
   renderBoth();
-  const allCodes = [...new Set([
-    ...stocks.map(s => s.code),
-    ...waitingStocks.map(s => s.code),
-    ...achievedStocks.map(s => s.code),
-    ...watchlist.map(s => s.code),
-  ])];
-  for (const code of allCodes) fetchScraped(code);
+  for (const code of trackedCodes()) fetchScraped(code);
 }
 
 // ─── 購入検討 モーダル ────────────────────────────────────────────────────────
@@ -958,6 +961,7 @@ function closeDrawer() {
 $('addBtn').addEventListener('click', () => {
   if (currentSection === 'yuutai') { openBenefitModal(); return; }
   if (currentSection === 'watch')  { openWatchModal();   return; }
+  if (currentSection === 'assets') { openHoldingModal(); return; }
   if (currentTab === 'purchase') openModal();
   else if (currentTab === 'waiting') openWaitingModal();
   else openAchievedModal();
@@ -966,6 +970,10 @@ $('refreshAllBtn').addEventListener('click', () => {
   if (currentSection === 'yuutai') return;
   if (currentSection === 'watch') {
     for (const s of watchlist) { Cache.clear(s.code); fetchScraped(s.code, true); }
+    return;
+  }
+  if (currentSection === 'assets') {
+    for (const s of holdings) { Cache.clear(s.code); fetchScraped(s.code, true); }
     return;
   }
   const targets = currentTab === 'purchase' ? stocks
@@ -1130,6 +1138,7 @@ $('drawerActions').addEventListener('click', async e => {
     else if (type === 'waiting')  { const s = waitingStocks.find(x => x.id == id);  if (s) openWaitingModal(s); }
     else if (type === 'benefit')  { const s = benefits.find(x => x.id == id);       if (s) openBenefitModal(s); }
     else if (type === 'watch')    { const s = watchlist.find(x => x.id == id);      if (s) openWatchModal(s); }
+    else if (type === 'holding')  { const s = holdings.find(x => x.id == id);       if (s) openHoldingModal(s); }
     else                          { const s = achievedStocks.find(x => x.id == id); if (s) openAchievedModal(s); }
   } else if (e.target.closest('.da-move')) {
     closeDrawer();
@@ -1216,6 +1225,10 @@ $('drawerActions').addEventListener('click', async e => {
         await API.delete(`/watchlist/${id}`);
         watchlist = await API.get('/watchlist');
         renderWatchlist();
+      } else if (type === 'holding') {
+        await API.delete(`/holdings/${id}`);
+        holdings = await API.get('/holdings');
+        renderHoldings();
       } else {
         await API.delete(`/achieved-stocks/${id}`);
         achievedStocks = await API.get('/achieved-stocks');
@@ -1229,7 +1242,7 @@ $('drawerActions').addEventListener('click', async e => {
 $('drawerClose').addEventListener('click', closeDrawer);
 drawerOverlay.addEventListener('click', closeDrawer);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeModal(); closeWaitingModal(); closeAchievedModal(); closeBenefitModal(); closeWatchModal(); closeDrawer(); }
+  if (e.key === 'Escape') { closeModal(); closeWaitingModal(); closeAchievedModal(); closeBenefitModal(); closeWatchModal(); closeHoldingModal(); closeDrawer(); }
 });
 
 // ─── 優待期限 描画 ────────────────────────────────────────────────────────────
@@ -1705,6 +1718,214 @@ watchForm.addEventListener('submit', async e => {
     watchlist = await API.get('/watchlist');
     renderWatchlist();
     if (!scraped[code]) fetchScraped(code);
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; btn.textContent = '保存'; }
+});
+
+// ─── 資産（保有株）────────────────────────────────────────────────────────────
+
+// 1銘柄の評価額・損益。株価が取れていなければ評価額と損益は null
+function holdingValues(h) {
+  const price = scraped[h.code]?.closingPrice ?? null;
+  const cost  = h.shares * h.avg_price;
+  const value = price != null ? price * h.shares : null;
+  const pl    = value != null ? value - cost : null;
+  const rate  = pl != null && cost > 0 ? pl / cost * 100 : null;
+  return { price, cost, value, pl, rate };
+}
+
+// 取得平均単価は小数（例: 1520.5円）もあるので、端数があれば小数2桁まで出す
+const fmtUnitPrice = n => (n == null || isNaN(n)) ? '—'
+  : `¥${n.toLocaleString('ja-JP', { maximumFractionDigits: 2 })}`;
+const signedPct  = rate => `${rate > 0 ? '+' : ''}${rate.toFixed(1)}%`;
+const plRateHtml = rate => rate == null ? '' : `<span class="pl-rate">${signedPct(rate)}</span>`;
+
+// 表示用の会社名：取得できた名前 → 登録時に確認した名前 → コード
+function holdingName(h) {
+  const n = scraped[h.code]?.companyName;
+  return (n && n !== h.code) ? n : (h.company_name || h.code);
+}
+
+function renderHoldings() {
+  const tbody = $('holdingsTableBody');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+
+  // 合計：株価が取れていない銘柄があれば評価額・損益は出さない（一部だけの合計は誤解のもと）
+  const totalCost = holdings.reduce((sum, h) => sum + h.shares * h.avg_price, 0);
+  const missing   = holdings.some(h => scraped[h.code]?.closingPrice == null);
+  const anyLoad   = holdings.some(h => loading.has(h.code));
+  const totalVal  = holdings.reduce((sum, h) => sum + (holdingValues(h).value ?? 0), 0);
+  const totalPl   = totalVal - totalCost;
+  const wait = holdings.length === 0 ? '—' : anyLoad ? '読込中…' : missing ? '株価取得待ち' : null;
+  $('hsCost').textContent   = holdings.length ? fmtYen(totalCost) : '—';
+  $('hsValue').textContent  = wait ?? fmtYen(totalVal);
+  $('hsProfit').textContent = wait ?? `${totalPl > 0 ? '+' : ''}${fmtYen(totalPl)}`;
+  $('hsProfit').className   = `hs-value ${wait ? '' : signCls(totalPl)}`;
+
+  if (holdings.length === 0) {
+    tbody.innerHTML = `<tr class="empty-row"><td colspan="7"><span class="empty-icon">💼</span>保有株が登録されていません。右上の「保有株追加」から登録できます。</td></tr>`;
+    return;
+  }
+  for (const h of holdings) {
+    const s = scraped[h.code];
+    const isLoad = loading.has(h.code);
+    const hasErr = !!s?.error;
+    const v = holdingValues(h);
+    const cell = html => isLoad ? loadingSpan() : (hasErr ? errSpan() : html);
+    const tr = document.createElement('tr');
+    tr.dataset.hid  = h.id;
+    tr.dataset.code = h.code;
+    tr.innerHTML = `
+      <td class="code-cell"><span class="code-badge">${escHtml(h.code)}</span></td>
+      <td class="name-cell"><span class="company-name">${nameHtml(h.code, { ...s, companyName: holdingName(h) }, false, false)}</span></td>
+      <td class="num-cell">${cell(fmtYen(v.value))}</td>
+      <td class="num-cell ${signCls(v.pl)}">${cell(fmtYen(v.pl) + plRateHtml(v.rate))}</td>
+      <td class="num-cell desktop-only">${cell(fmtYen(v.price))}</td>
+      <td class="num-cell desktop-only input-col">${fmt(h.shares)}株</td>
+      <td class="num-cell desktop-only input-col">${fmtUnitPrice(h.avg_price)}</td>`;
+    tbody.appendChild(tr);
+  }
+}
+
+function openHoldingDrawer(id) {
+  const h = holdings.find(x => x.id == id);
+  if (!h) return;
+  const v = holdingValues(h);
+  $('drawerTitle').textContent = `${h.code} ${holdingName(h)}`;
+  $('drawerBody').innerHTML = buildDrawer([
+    { title: '保有', rows: [
+      { label: '保有数',       value: fmt(h.shares) + '株' },
+      { label: '取得平均単価', value: fmtUnitPrice(h.avg_price) },
+      { label: '取得額',       value: fmtYen(v.cost) },
+    ]},
+    { title: '現在', rows: [
+      { label: '株価',   value: fmtYen(v.price) },
+      { label: '評価額', value: fmtYen(v.value) },
+      { label: '損益',   value: fmtYen(v.pl) + (v.rate != null ? `（${signedPct(v.rate)}）` : ''), cls: signCls(v.pl) },
+    ]},
+  ]);
+  drawerContext = { type: 'holding', id: h.id, code: h.code };
+  $('drawerActions').innerHTML = buildDrawerActions('holding');
+  drawerOverlay.classList.add('open');
+  detailDrawer.classList.add('open');
+}
+
+$('holdingsTableBody').addEventListener('click', e => {
+  handleRowTap(e, tr => openHoldingDrawer(tr.dataset.hid));
+});
+
+// ─── 資産（保有株）モーダル ───────────────────────────────────────────────────
+
+const holdingModal = $('holdingModal');
+const holdingForm  = $('holdingForm');
+const CODE_CHECK_GUIDE = '4桁のコードを入れると銘柄名が出ます';
+let editingHId   = null;
+let hFetchTimer  = null;
+let hCheckedCode = null;   // 銘柄名を確認できたコード
+let hCheckedName = '';
+
+// コード欄の下の確認表示を切り替える（state: empty / ok / ng）
+function setCodeCheck(state, html) {
+  const el = $('hCodeCheck');
+  el.dataset.state = state;
+  el.innerHTML = html;
+}
+
+function openHoldingModal(item = null) {
+  editingHId = item?.id ?? null;
+  $('holdingModalTitle').textContent = item ? '保有株 編集' : '保有株 追加';
+  $('hFieldCode').value    = item?.code ?? '';
+  $('hFieldCode').disabled = !!item;
+  $('hFieldShares').value  = item?.shares ?? '';
+  $('hFieldAvg').value     = item?.avg_price ?? '';
+  hCheckedCode = item?.code ?? null;
+  hCheckedName = item ? holdingName(item) : '';
+  if (item) setCodeCheck('ok', `<span class="cc-name">${escHtml(hCheckedName)}</span>`);
+  else      setCodeCheck('empty', CODE_CHECK_GUIDE);
+  holdingModal.classList.add('open');
+  setTimeout(() => (item ? $('hFieldShares') : $('hFieldCode')).focus(), 50);
+}
+
+function closeHoldingModal() {
+  holdingModal.classList.remove('open');
+  holdingForm.reset();
+  $('hFieldCode').disabled = false;
+  clearTimeout(hFetchTimer);
+  hCheckedCode = null;
+  hCheckedName = '';
+  setCodeCheck('empty', CODE_CHECK_GUIDE);
+  editingHId = null;
+}
+
+$('hCancelBtn').addEventListener('click', closeHoldingModal);
+holdingModal.addEventListener('click', e => { if (e.target === holdingModal) closeHoldingModal(); });
+
+// コード入力 → 銘柄名と株価を出して、合っているか確認できるようにする
+$('hFieldCode').addEventListener('input', function() {
+  const code = this.value.trim();
+  clearTimeout(hFetchTimer);
+  hCheckedCode = null;
+  hCheckedName = '';
+  if (!/^\d{4}$/.test(code)) {
+    setCodeCheck('empty', code ? '4桁の数字で入れてください' : CODE_CHECK_GUIDE);
+    return;
+  }
+  setCodeCheck('empty', '銘柄を確認中…');
+  hFetchTimer = setTimeout(async () => {
+    let data = scraped[code];
+    if (!data?.companyName || data.companyName === code || data.error) {
+      try {
+        data = await API.get(`/stock-data/${code}`);
+        scraped[code] = data;
+        if (!data.issues?.length) Cache.set(code, data);
+      } catch (e) {
+        data = { error: e.message };
+      }
+    }
+    if ($('hFieldCode').value.trim() !== code) return;   // 待っている間にコードが変わった
+    if (data.error) {
+      setCodeCheck('ng', '銘柄名を取得できませんでした。通信状況を確かめて、コードを入れ直してください');
+      return;
+    }
+    if (!data.companyName || data.companyName === code) {
+      setCodeCheck('ng', `「${escHtml(code)}」の銘柄が見つかりません。コードを確かめてください`);
+      return;
+    }
+    hCheckedCode = code;
+    hCheckedName = data.companyName;
+    const owned = holdings.some(h => h.code === code);
+    setCodeCheck('ok',
+      `<span class="cc-name">${escHtml(data.companyName)}</span>` +
+      `<span class="cc-sub">株価 ${fmtYen(data.closingPrice)}` +
+      (owned ? '　※登録済みです。保存すると上書きします' : '') + '</span>');
+  }, 400);
+});
+
+holdingForm.addEventListener('submit', async e => {
+  e.preventDefault();
+  const code      = $('hFieldCode').value.trim();
+  const shares    = Number($('hFieldShares').value);
+  const avg_price = Number($('hFieldAvg').value);
+  if (!editingHId) {
+    if (!/^\d{4}$/.test(code)) { alert('証券コードは4桁の数字で入力してください'); return; }
+    if (hCheckedCode !== code &&
+        !confirm('銘柄名を確認できていません。このコードのまま保存しますか？')) return;
+  }
+  if (!Number.isInteger(shares) || shares <= 0) { alert('保有数は1以上の整数で入力してください'); return; }
+  if (!(avg_price > 0)) { alert('取得平均単価を入力してください'); return; }
+  const btn = $('hSaveBtn');
+  btn.disabled = true; btn.textContent = '保存中…';
+  try {
+    if (editingHId) {
+      await API.put(`/holdings/${editingHId}`, { shares, avg_price });
+    } else {
+      await API.post('/holdings', { code, company_name: hCheckedCode === code ? hCheckedName : '', shares, avg_price });
+    }
+    closeHoldingModal();
+    holdings = await API.get('/holdings');
+    renderHoldings();
+    if (scraped[code]?.closingPrice == null) fetchScraped(code);
   } catch (err) { alert(err.message); }
   finally { btn.disabled = false; btn.textContent = '保存'; }
 });

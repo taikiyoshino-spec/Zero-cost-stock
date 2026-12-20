@@ -750,6 +750,53 @@ async function handleApi(request, env, path) {
     return json({ text: text ?? null });
   }
 
+  // ── 保有株（資産）CRUD ────────────────────────────────────────────────────────
+
+  // GET /api/holdings
+  if (path === '/api/holdings' && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT * FROM holdings ORDER BY created_at ASC'
+    ).all();
+    return json(results);
+  }
+
+  // POST /api/holdings（同じコードがあれば上書き）
+  if (path === '/api/holdings' && method === 'POST') {
+    const { code, company_name = '', shares, avg_price } = await request.json();
+    if (!code || !/^\d{4}$/.test(String(code))) return err('証券コードは4桁の数字で入力してください');
+    const bad = validateHolding(shares, avg_price);
+    if (bad) return err(bad);
+    await env.DB.prepare(`
+      INSERT INTO holdings (code, company_name, shares, avg_price)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(code) DO UPDATE SET
+        company_name = excluded.company_name,
+        shares       = excluded.shares,
+        avg_price    = excluded.avg_price,
+        updated_at   = datetime('now')
+    `).bind(code, String(company_name).slice(0, 100), shares, avg_price).run();
+    return json({ success: true });
+  }
+
+  // PUT /api/holdings/:id
+  const holdUpdateMatch = path.match(/^\/api\/holdings\/(\d+)$/);
+  if (holdUpdateMatch && method === 'PUT') {
+    const { shares, avg_price } = await request.json();
+    const bad = validateHolding(shares, avg_price);
+    if (bad) return err(bad);
+    await env.DB.prepare(
+      'UPDATE holdings SET shares = ?, avg_price = ?, updated_at = datetime(\'now\') WHERE id = ?'
+    ).bind(shares, avg_price, holdUpdateMatch[1]).run();
+    return json({ success: true });
+  }
+
+  // DELETE /api/holdings/:id
+  const holdDeleteMatch = path.match(/^\/api\/holdings\/(\d+)$/);
+  if (holdDeleteMatch && method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM holdings WHERE id = ?').bind(holdDeleteMatch[1]).run();
+    return json({ success: true });
+  }
+
   // ── ウォッチリスト CRUD ───────────────────────────────────────────────────────
 
   // GET /api/watchlist
@@ -831,6 +878,15 @@ async function handleApi(request, env, path) {
 
 // ─── 通知の定期チェック用：株価・会社名だけを軽く取得 ───────────────────────────
 // Workers 無料プランは 1 回の実行で外部取得 50 回までなので、scrapeStock（最大 4 回）は使わない
+
+// 保有株の入力チェック。問題があればメッセージ、なければ null
+function validateHolding(shares, avgPrice) {
+  if (!Number.isInteger(shares) || shares <= 0) return '保有数は1以上の整数で入力してください';
+  if (typeof avgPrice !== 'number' || !Number.isFinite(avgPrice) || avgPrice <= 0) {
+    return '取得平均単価は0より大きい数で入力してください';
+  }
+  return null;
+}
 
 async function fetchClosingPrice(code) {
   try {
