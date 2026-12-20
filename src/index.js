@@ -767,12 +767,13 @@ async function handleApi(request, env, path) {
     const bad = validateHolding(shares, avg_price);
     if (bad) return err(bad);
     await env.DB.prepare(`
-      INSERT INTO holdings (code, company_name, shares, avg_price)
-      VALUES (?, ?, ?, ?)
+      INSERT INTO holdings (code, company_name, shares, avg_price, lots)
+      VALUES (?1, ?2, ?3, ?4, json_array(json_object('current_shares', ?3, 'avg_acquisition_price', ?4, 'is_nisa', 0)))
       ON CONFLICT(code) DO UPDATE SET
         company_name = excluded.company_name,
         shares       = excluded.shares,
         avg_price    = excluded.avg_price,
+        lots         = json_array(json_object('current_shares', excluded.shares, 'avg_acquisition_price', excluded.avg_price, 'is_nisa', COALESCE(json_extract(lots, '$[0].is_nisa'), 0))),
         updated_at   = datetime('now')
     `).bind(code, String(company_name).slice(0, 100), shares, avg_price).run();
     return json({ success: true });
@@ -785,7 +786,9 @@ async function handleApi(request, env, path) {
     const bad = validateHolding(shares, avg_price);
     if (bad) return err(bad);
     await env.DB.prepare(
-      'UPDATE holdings SET shares = ?, avg_price = ?, updated_at = datetime(\'now\') WHERE id = ?'
+      `UPDATE holdings SET shares = ?1, avg_price = ?2,
+         lots = json_array(json_object('current_shares', ?1, 'avg_acquisition_price', ?2, 'is_nisa', COALESCE(json_extract(lots, '$[0].is_nisa'), 0))),
+         updated_at = datetime('now') WHERE id = ?3`
     ).bind(shares, avg_price, holdUpdateMatch[1]).run();
     return json({ success: true });
   }

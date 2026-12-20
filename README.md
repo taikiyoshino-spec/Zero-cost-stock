@@ -164,7 +164,8 @@ Zero-cost-stock/
 | `benefit_expirations` | 優待期限 |
 | `benefit_templates` | 優待メモのテンプレートと直近 2 回の有効期限（銘柄ごと） |
 | `watchlist` | ウォッチ |
-| `holdings` | 資産（保有株） |
+| `holdings` | 資産（保有株）。目的（恩株・配当/優待・長期）、恩株の段階、口座ごとの内訳を持つ。持っている株はここ 1 か所に集約中 |
+| `deposit_accounts` / `deposit_entries` | 預金の口座と入出金明細（残高の推移用。画面は今後） |
 | `onkabu_notify_state` | LINE 通知用：銘柄ごとの前回チェック結果と最終通知日時 |
 | `d1_migrations` | 適用済みマイグレーションの記録（wrangler が自動作成） |
 
