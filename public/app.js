@@ -322,7 +322,7 @@ const PANELS = {
   assets:   { all: 'tab-holdings', waiting: 'tab-waiting', achieved: 'tab-achieved', income: 'tab-income', deposit: 'tab-deposit' },
 };
 // タブのない画面
-const SINGLE_PANELS = { home: 'tab-home', yuutai: 'tab-benefit' };
+const SINGLE_PANELS = { home: 'tab-home', yuutai: 'tab-benefit', autotrade: 'tab-autotrade' };
 const ADD_LABELS = {
   consider: { purchase: '銘柄追加', watch: 'ウォッチ追加' },
   assets:   { all: '保有株追加', waiting: '保有株追加', achieved: '保有株追加', income: '保有株追加', deposit: '口座追加' },
@@ -342,8 +342,8 @@ function switchSection(section) {
   });
   const hasTabs = !SINGLE_PANELS[section];
   $('tabNav').classList.toggle('hidden', !hasTabs);
-  document.querySelector('.sub-bar').classList.toggle('hidden', section === 'yuutai');
-  $('addBtn').classList.toggle('hidden', section === 'home');
+  document.querySelector('.sub-bar').classList.toggle('hidden', section === 'yuutai' || section === 'autotrade');
+  $('addBtn').classList.toggle('hidden', section === 'home' || section === 'autotrade');
   if (hasTabs) {
     switchTab(currentTabOf(section));
   } else {
@@ -351,6 +351,7 @@ function switchSection(section) {
     $(SINGLE_PANELS[section]).classList.remove('hidden');
     if (section === 'yuutai') $('addBtn').querySelector('.label').textContent = '優待追加';
     if (section === 'home') renderDashboard();
+    if (section === 'autotrade') loadAutotrade();
   }
 }
 
@@ -2786,4 +2787,189 @@ document.getElementById('logoutForm').addEventListener('submit', e => {
   const d = loginExpiresAt;
   const until = d ? `\nこのログインは ${d.getMonth() + 1}月${d.getDate()}日 まで有効です。` : '';
   if (!confirm(`ログイン中です。${until}\n\nログアウトしますか？`)) e.preventDefault();
+});
+
+// ─── 自動売買（見るだけ）──────────────────────────────────────────────────────
+// auto-trade から毎晩届くまとめを、数字のまま見せるだけの画面。
+// - 売買のすすめは出さない。「候補」は実験で記録したもの、という言い方にする
+// - 株価そのものは載せない（届く JSON にも入っていない）
+
+const AT_LABELS = {
+  DIV_UP: '増配', DIV_RESUME: '復配', DIV_DOWN: '減配', PERK_NEW: '優待新設', PERK_UP: '優待拡充',
+  PERK_DOWN: '優待縮小', EARN_UP: '業績上方修正', EARN_DOWN: '業績下方修正', BUYBACK: '自社株買い', OTHER: 'その他',
+};
+const AT_VERSIONS = { ai: 'AI版', title: 'タイトル版' };
+const AT_EXIT = { A: '買った日の終値', B: '翌朝の寄り付き', C: '翌日の終値' };
+const AT_ENTRY = { limit: '指値（前日終値+5%）', market: '成行' };
+let atData = null;
+let atFilter = { version: 'all', status: 'all' };
+
+// 5 桁のコードは末尾の 0 を落として 4 桁で見せる（例: 98370 → 9837、156A0 → 156A）
+const atCode = c => (c && c.length === 5 && c.endsWith('0')) ? c.slice(0, 4) : (c || '');
+const atLabels = ls => (ls || []).map(l => `<span class="at-tag">${escHtml(AT_LABELS[l] || l)}</span>`).join('');
+const atNum = n => n == null ? '—' : Number(n).toLocaleString('ja-JP');
+const atPct = (n, d = 1) => n == null ? '—' : (n * 100).toFixed(d) + '%';
+const atDateTime = iso => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return isNaN(d) ? escHtml(iso) : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+// データが届いていればメニューを出す
+async function checkAutotrade() {
+  try {
+    const kinds = await API.get('/autotrade');
+    $('autotradeNavBtn').classList.toggle('hidden', !kinds.length);
+  } catch { /* 出さないままにする */ }
+}
+checkAutotrade();
+
+async function loadAutotrade() {
+  const root = $('atRoot');
+  try {
+    const r = await API.get('/autotrade?kind=events');
+    atData = { ...r.data, received_at: r.received_at };
+    renderAutotrade();
+  } catch (e) {
+    root.innerHTML = `<section class="dash-card"><p class="dash-note">まだデータが届いていません。</p></section>`;
+  }
+}
+
+function renderAutotrade() {
+  const d = atData;
+  if (!d) return;
+  const t = d.totals || {};
+  const vRow = (label, o) => `<tr><th>${label}</th><td>${atNum(o?.ai)}</td><td>${atNum(o?.title)}</td></tr>`;
+
+  const days = [...(d.days || [])].reverse().map(x => `
+    <tr><td>${escHtml(x.date)}</td><td>${atNum(x.disclosures)}</td><td>${atNum(x.ai_read)}</td>
+    <td>${atNum(x.buy_labels?.ai)} / ${atNum(x.buy_labels?.title)}</td>
+    <td>${atNum(x.candidates?.ai)} / ${atNum(x.candidates?.title)}</td></tr>`).join('');
+
+  const c = d.comparison || {};
+  const exList = list => (list || []).map(x => `
+    <li><span class="at-meta">${escHtml(x.date)} ${escHtml(atCode(x.code))} ${escHtml(x.name)}</span>
+    ${atLabels(x.labels)}<div class="at-title">${escHtml(x.title)}</div></li>`).join('') || '<li class="at-meta">なし</li>';
+
+  const sr = d.skip_reasons || {};
+  const reasons = [...new Set([...Object.keys(sr.ai || {}), ...Object.keys(sr.title || {})])]
+    .sort((a, b) => ((sr.ai?.[b] || 0) + (sr.title?.[b] || 0)) - ((sr.ai?.[a] || 0) + (sr.title?.[a] || 0)))
+    .map(k => `<tr><th>${escHtml(k)}</th><td>${atNum(sr.ai?.[k] ?? 0)}</td><td>${atNum(sr.title?.[k] ?? 0)}</td></tr>`).join('');
+
+    $('atRoot').innerHTML = `
+      <section class="dash-card at-disclaimer">
+        <h2 class="dash-title">開示イベント（試験運用・模擬）</h2>
+        <p>${escHtml(d.disclaimer || '')}</p>
+        <p class="dash-note">実際の売買はしていません。AI が適時開示にラベルを付け、条件に合ったものを翌朝の「候補」として紙の上で記録した実験の集計です。</p>
+        <dl class="at-info">
+          <dt>期間</dt><dd>${escHtml(d.period?.start || '')} 〜 ${escHtml(d.period?.end || '')}</dd>
+          <dt>株価があるのは</dt><dd>${escHtml(d.price_until || '—')} まで（無料のデータは約 12 週遅れ）</dd>
+          <dt>作成</dt><dd>${atDateTime(d.generated_at)}</dd>
+          <dt>受け取り</dt><dd>${atDateTime(d.received_at)}</dd>
+        </dl>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">合計（${atNum(t.days)} 日分）</h2>
+        <div class="dash-kpis">
+          <div class="dash-kpi"><span class="dash-kpi-label">開示</span><span class="dash-kpi-value">${atNum(t.disclosures)}</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">AI が読んだ</span><span class="dash-kpi-value">${atNum(t.ai_read)}</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">本文なし</span><span class="dash-kpi-value">${atNum(t.no_text)}</span></div>
+        </div>
+        <table class="at-table at-vs"><thead><tr><th></th><th>AI版</th><th>タイトル版</th></tr></thead><tbody>
+          ${vRow('増配・優待などの該当', t.buy_labels)}
+          ${vRow('記録した候補', t.candidates)}
+        </tbody></table>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">日ごとの件数</h2>
+        <div class="at-scroll"><table class="at-table">
+          <thead><tr><th>日付</th><th>開示</th><th>AI 読了</th><th>該当<br><small>AI / タイトル</small></th><th>候補<br><small>AI / タイトル</small></th></tr></thead>
+          <tbody>${days}</tbody></table></div>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">AI版とタイトル版の違い</h2>
+        <div class="dash-kpis">
+          <div class="dash-kpi"><span class="dash-kpi-label">両方が該当</span><span class="dash-kpi-value">${atNum(c.both)}</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">AI版だけ</span><span class="dash-kpi-value">${atNum(c.ai_only)}</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">タイトル版だけ</span><span class="dash-kpi-value">${atNum(c.title_only)}</span></div>
+        </div>
+        <details class="at-details"><summary>AI版だけが該当した例</summary><ul class="at-list">${exList(c.examples?.ai_only)}</ul></details>
+        <details class="at-details"><summary>タイトル版だけが該当した例</summary><ul class="at-list">${exList(c.examples?.title_only)}</ul></details>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">見送りの理由</h2>
+        <table class="at-table at-vs"><thead><tr><th></th><th>AI版</th><th>タイトル版</th></tr></thead><tbody>${reasons}</tbody></table>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">候補・見送りの記録（直近 60 日）</h2>
+        <div class="at-filters" id="atFilters">
+          ${[['version', 'all', 'すべて'], ['version', 'ai', 'AI版'], ['version', 'title', 'タイトル版']].map(atChip).join('')}
+          <span class="at-sep"></span>
+          ${[['status', 'all', 'すべて'], ['status', '候補', '候補'], ['status', '見送り', '見送り']].map(atChip).join('')}
+        </div>
+        <ul class="at-list at-orders" id="atOrders"></ul>
+      </section>
+
+      <section class="dash-card">
+        <h2 class="dash-title">損益（模擬）</h2>
+        ${atResultsHtml(d.results)}
+      </section>`;
+  renderAtOrders();
+}
+
+function atChip([key, val, label]) {
+  return `<button type="button" class="month-filter-btn${atFilter[key] === val ? ' active' : ''}" data-key="${key}" data-val="${escHtml(val)}">${label}</button>`;
+}
+
+function renderAtOrders() {
+  const list = (atData?.orders || []).filter(o =>
+    (atFilter.version === 'all' || o.version === atFilter.version) &&
+    (atFilter.status === 'all' || o.status === atFilter.status));
+  list.sort((a, b) => (b.disclosure_date + b.time).localeCompare(a.disclosure_date + a.time));
+  $('atOrders').innerHTML = list.map(o => `
+    <li class="${o.status === '候補' ? 'at-cand' : 'at-skip'}">
+      <div class="at-meta">
+        <span class="at-status">${escHtml(o.status === '候補' ? '候補（記録）' : '見送り')}</span>
+        ${escHtml(AT_VERSIONS[o.version] || o.version)} ・ 開示 ${escHtml(o.disclosure_date)} ${escHtml(o.time || '')}（${escHtml(o.session || '')}）・ 想定日（記録上） ${escHtml(o.planned_entry || '—')}
+      </div>
+      <div class="at-name">${escHtml(atCode(o.code))} ${escHtml(o.name)} ${atLabels(o.labels)}</div>
+      <div class="at-title">${escHtml(o.title)}</div>
+      <div class="at-meta">
+        ${o.magnitude != null ? `変化の大きさ ${atPct(o.magnitude)} ・ ` : ''}確からしさ ${o.confidence != null ? Math.round(o.confidence * 100) + '%' : '—'}
+        ${o.status === '見送り' && o.reason ? ` ・ 理由: ${escHtml(o.reason)}` : ''}
+      </div>
+      ${o.evidence ? `<div class="at-evidence">根拠: 「${escHtml(o.evidence)}」</div>` : ''}
+    </li>`).join('') || '<li class="at-meta">該当なし</li>';
+}
+
+function atResultsHtml(r) {
+  if (!r) return '<p class="dash-note">まだありません。</p>';
+  if (r.status === '株価待ち' || (!r.live?.length && !r.retro?.length)) {
+    return `<p class="at-wait">株価待ち（${atNum(r.waiting)} 件）</p>
+      <p class="dash-note">無料で使える株価は約 12 週遅れのため、まだ集計できません。3 月ごろから、その晩に記録した分（本番の試験運用）と、後から振り返って記録した分を分けて出します。</p>`;
+  }
+  const table = (rows, title, note) => `
+    <h3 class="at-sub">${title}</h3><p class="dash-note">${note}</p>
+    ${rows?.length ? `<div class="at-scroll"><table class="at-table">
+      <thead><tr><th>版</th><th>買い方</th><th>売る時点</th><th>候補</th><th>約定</th><th>勝ち</th><th>勝率</th><th>平均</th><th>平均損益</th><th>合計損益</th></tr></thead>
+      <tbody>${rows.map(x => `<tr><td>${escHtml(AT_VERSIONS[x.version] || x.version)}</td><td>${escHtml(AT_ENTRY[x.entry_mode] || x.entry_mode)}</td>
+        <td>${escHtml(AT_EXIT[x.exit_rule] || x.exit_rule)}</td><td>${atNum(x.candidates)}</td><td>${atNum(x.filled)}</td><td>${atNum(x.wins)}</td>
+        <td>${atPct(x.win_rate, 0)}</td><td>${atPct(x.avg_return, 2)}</td><td>${x.avg_pnl == null ? '—' : fmtYen(x.avg_pnl)}</td><td>${x.total_pnl == null ? '—' : fmtYen(x.total_pnl)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="dash-note">まだありません。</p>'}`;
+  return table(r.live, '本番の試験運用（その晩に記録した分）', '100 株ずつ買ったと仮定した計算です。')
+       + table(r.retro, '振り返り（後から記録した分）', '後から当てはめた計算なので、本番より良く見えやすい点に注意してください。');
+}
+
+$('atRoot').addEventListener('click', e => {
+  const b = e.target.closest('#atFilters .month-filter-btn');
+  if (!b) return;
+  atFilter[b.dataset.key] = b.dataset.val;
+  document.querySelectorAll(`#atFilters .month-filter-btn[data-key="${b.dataset.key}"]`)
+    .forEach(x => x.classList.toggle('active', x === b));
+  renderAtOrders();
 });

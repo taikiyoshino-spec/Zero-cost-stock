@@ -1298,3 +1298,31 @@ tbody tr:hover td.input-col {
 .lot-purpose { flex-basis: 100%; margin-top: 2px; padding: 4px 6px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
 .lot-broker { font-size: 11px; font-weight: 700; color: var(--text-sub); flex-shrink: 0; }
 #csvFile { font-size: 13px; padding: 6px 0; border: none; }
+
+/* ─── 自動売買（見るだけ）──────────────────────────────────────────────────── */
+.at-disclaimer p { font-size: 13px; line-height: 1.6; }
+.at-info { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; margin-top: 8px; color: var(--text-sub); }
+.at-info dt { font-weight: 700; }
+.at-table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; margin-top: 10px; }
+.at-table th, .at-table td { padding: 5px 6px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.at-table th:first-child, .at-table td:first-child { text-align: left; }
+.at-table thead th { color: var(--text-sub); font-weight: 700; }
+.at-table tbody th { font-weight: 400; white-space: normal; }
+.at-table small { font-weight: 400; color: var(--text-muted); }
+.at-scroll { overflow-x: auto; max-height: 360px; overflow-y: auto; }
+.at-details { margin-top: 10px; font-size: 13px; }
+.at-details summary { cursor: pointer; font-weight: 700; color: var(--text-sub); }
+.at-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.at-list li { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.at-meta { font-size: 11px; color: var(--text-muted); }
+.at-name { font-size: 14px; font-weight: 700; margin: 2px 0; }
+.at-title { font-size: 12px; color: var(--text-sub); }
+.at-evidence { font-size: 12px; margin-top: 4px; padding: 4px 8px; background: var(--bg); border-radius: 4px; }
+.at-tag { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; margin-left: 4px; border-radius: 8px; background: var(--bg); color: var(--text-sub); border: 1px solid var(--border); }
+.at-status { display: inline-block; font-weight: 700; margin-right: 4px; }
+.at-cand .at-status { color: var(--primary); }
+.at-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.at-sep { width: 8px; }
+.at-orders { max-height: 600px; overflow-y: auto; }
+.at-wait { font-size: 18px; font-weight: 800; }
+.at-sub { font-size: 13px; font-weight: 700; margin-top: 12px; }

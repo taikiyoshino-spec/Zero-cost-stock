@@ -90,6 +90,15 @@
 - 節目の日だけ送るので、該当がない日は何も届かない。期限切れの優待は通知しない
 - 通知には期限・コード・会社名・種類・優待内容メモの 1 行目が載る
 
+### 自動売買（見るだけ）
+
+- 別のプログラム auto-trade（PC で動く）が毎晩送ってくるまとめを、数字のまま見せる画面（下のメニュー「🤖 自動売買」）
+- データが一度も届いていないあいだは、メニューに出ない
+- 今届くのは「開示イベント（試験運用・模擬）」：AI が適時開示に増配・優待拡充などのラベルを付け、翌朝の「候補」を紙の上で記録した実験の集計
+  - 冒頭に注意書き、合計と日ごとの件数（AI版とタイトル版）、両者の違い、見送りの理由、直近 60 日の候補・見送りの記録（根拠の一文つき）、模擬の損益（株価が届くまでは「株価待ち」）
+- 実際の売買はしない。売買のすすめも出さない。株価そのものは受け取らず、載せない（J-Quants の規約）
+- サイトから auto-trade へは何も送らない（一方通行）
+
 ### 共通
 
 - パスワードによるログイン（30 日間ログイン維持、右上でログアウト）
@@ -189,6 +198,7 @@ Zero-cost-stock/
 | `deposit_accounts` / `deposit_entries` | 預金の口座（CSV の列の設定を含む）と入出金明細。残高だけの手入力は入出金が空の行 |
 | `asset_snapshots` | 総資産の記録（1 日 1 行。株の評価額・取得額・預金残高・内訳） |
 | `stock_meta` | 銘柄ごとの会社名・配当予想（取得元へのアクセスを減らすための保存） |
+| `autotrade_reports` | auto-trade から届いたまとめの JSON（種類ごとに最新 1 件） |
 | `onkabu_notify_state` | LINE 通知用：銘柄ごとの前回チェック結果と最終通知日時 |
 | `d1_migrations` | 適用済みマイグレーションの記録（wrangler が自動作成） |
 
@@ -207,6 +217,8 @@ Zero-cost-stock/
 | PUT / DELETE | `/api/watchlist/:id` | ウォッチの更新・削除 |
 | GET / POST | `/api/holdings` | 保有株の一覧・追加（同じコードは上書き） |
 | PUT / DELETE | `/api/holdings/:id` | 保有株の更新・削除 |
+| POST | `/api/ingest/autotrade` | auto-trade からまとめの JSON を受け取る。ログインではなく `Authorization: Bearer <AUTOTRADE_TOKEN>` で守る。上限 1MB。`schema` は 1、`kind` は `events` だけ受け付ける |
+| GET | `/api/autotrade` | 届いている種類の一覧。`?kind=events` でその種類の最新 1 件 |
 | POST | `/api/holdings/import` | 証券会社の保有一覧から読んだ内容で、その証券会社の分を置き換える（`dry_run: true` なら差分だけ返す） |
 | GET | `/api/stock-data/:code` | 終値・会社名・利回り・配当予想を取得 |
 | GET | `/api/watch-info/:code` | 優待・配当の権利月を取得 |
@@ -327,6 +339,16 @@ npx wrangler secret put LINE_USER_ID
 > - Channel secret はこのツールでは使わない。人に見せてしまった場合は「チャネル基本設定」で再発行しておく。
 > - 公式アカウントの自動応答メッセージが不要なら、LINE Official Account Manager の「応答設定」でオフにする。
 > - 通知は LINE の無料メッセージ枠（月 200 通）を使う。1 回のチェックで送るのは最大 1 通（恩株売値・優待期限とも）。
+
+### 自動売買（見るだけ）の受け口の設定
+
+auto-trade から送ってもらうための合言葉（トークン）を決めて、Cloudflare の secret に登録する。設定するまで受け口はすべて断る（503）。
+
+```bash
+npx wrangler secret put AUTOTRADE_TOKEN
+```
+
+同じ値を auto-trade 側の設定にも入れる。値は人に見せない・リポジトリに書かない。
 
 ### 6. ローカルで動作確認
 

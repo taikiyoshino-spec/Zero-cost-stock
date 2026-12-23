@@ -34,6 +34,55 @@ function err(msg, status = 400) {
   return json({ error: msg }, status);
 }
 
+// ─── 自動売買（見るだけ）の受け口 ─────────────────────────────────────────────
+// auto-trade（PC で動く別のプログラム）が、毎晩まとめの JSON を送ってくる。
+// - 書き込みはログインではなく専用トークン（secret AUTOTRADE_TOKEN）で受ける。読み出しはログインが必要
+// - 種類（kind）ごとに最新の 1 件だけをまるごと保存する（上書き）
+// - サイトから auto-trade へは何も送らない（一方通行）。株価そのものは受け取らない（J-Quants の規約）
+const AUTOTRADE_KINDS = ['events'];
+const AUTOTRADE_MAX_BYTES = 1024 * 1024;
+
+// 長さや中身で時間が変わらないように、両方をハッシュにしてから比べる
+async function sameSecret(a, b) {
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest('SHA-256', enc.encode(a)),
+    crypto.subtle.digest('SHA-256', enc.encode(b)),
+  ]);
+  const x = new Uint8Array(ha), y = new Uint8Array(hb);
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i] ^ y[i];
+  return diff === 0;
+}
+
+async function handleAutotradeIngest(request, env) {
+  if (request.method !== 'POST') return err('POST で送ってください', 405);
+  if (!env.AUTOTRADE_TOKEN) return err('受け口の設定がまだです（AUTOTRADE_TOKEN）', 503);
+
+  const auth = request.headers.get('Authorization') || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token || !(await sameSecret(token, env.AUTOTRADE_TOKEN))) return err('トークンが違います', 401);
+
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > AUTOTRADE_MAX_BYTES) return err('大きすぎます（上限 1MB）', 413);
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength > AUTOTRADE_MAX_BYTES) return err('大きすぎます（上限 1MB）', 413);
+
+  let body;
+  try { body = JSON.parse(new TextDecoder().decode(buf)); } catch { return err('JSON として読めません'); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return err('JSON のオブジェクトで送ってください');
+  if (body.schema !== 1) return err('schema は 1 だけ受け付けます');
+  if (!AUTOTRADE_KINDS.includes(body.kind)) return err(`知らない kind です: ${body.kind}`);
+
+  const receivedAt = new Date().toISOString();
+  await env.DB.prepare(`
+    INSERT INTO autotrade_reports (kind, body, generated_at, received_at) VALUES (?1, ?2, ?3, ?4)
+    ON CONFLICT(kind) DO UPDATE SET body = ?2, generated_at = ?3, received_at = ?4
+  `).bind(body.kind, JSON.stringify(body), typeof body.generated_at === 'string' ? body.generated_at : null, receivedAt).run();
+
+  return json({ success: true, kind: body.kind, received_at: receivedAt });
+}
+
 // ─── HTML テキスト抽出（HTMLRewriter 使用）────────────────────────────────────
 
 async function extractText(html, selectorMap) {
@@ -520,6 +569,21 @@ async function handleApi(request, env, path) {
   if (path.startsWith('/api/deposit') || path === '/api/snapshots') {
     const res = await handleDepositApi(request, env, path);
     if (res) return res;
+  }
+
+  // GET /api/autotrade            … 届いている種類と受け取った時刻の一覧（メニューを出すかどうかに使う）
+  // GET /api/autotrade?kind=events … その種類の最新 1 件
+  if (path === '/api/autotrade' && method === 'GET') {
+    const kind = new URL(request.url).searchParams.get('kind');
+    if (!kind) {
+      const { results } = await env.DB.prepare(
+        'SELECT kind, generated_at, received_at FROM autotrade_reports ORDER BY kind'
+      ).all();
+      return json(results);
+    }
+    const row = await env.DB.prepare('SELECT * FROM autotrade_reports WHERE kind = ?').bind(kind).first();
+    if (!row) return err('まだ届いていません', 404);
+    return json({ kind: row.kind, received_at: row.received_at, data: JSON.parse(row.body) });
   }
 
   // GET /api/stocks
@@ -1229,6 +1293,15 @@ export default {
 
     // アプリのインストールに使うファイルはログイン前でも取れるようにする（中身に個人のデータはない）
     if (PUBLIC_ASSETS.has(path)) return env.ASSETS.fetch(request);
+
+    // auto-trade からの受け口はログインではなく専用トークンで守る
+    if (path === '/api/ingest/autotrade') {
+      try {
+        return await handleAutotradeIngest(request, env);
+      } catch (e) {
+        return err(`サーバーエラー: ${e.message}`, 500);
+      }
+    }
 
     const authExp = await authExpiry(request, env);
 

@@ -91,6 +91,13 @@
     </main>
   </div>
 
+  <!-- ══ 自動売買（見るだけ）══ -->
+  <div id="tab-autotrade" class="tab-panel hidden">
+    <main class="main-content dash at" id="atRoot">
+      <p class="dash-note">読込中…</p>
+    </main>
+  </div>
+
   <!-- ══ 資産：預金タブ ══ -->
   <div id="tab-deposit" class="tab-panel hidden">
     <div class="holdings-summary">
@@ -741,6 +748,11 @@
     <button class="bottom-nav-btn" data-section="yuutai">
       <span class="bottom-nav-icon">🎁</span>
       <span>優待管理</span>
+    </button>
+    <!-- auto-trade からデータが届くまでは隠しておく -->
+    <button class="bottom-nav-btn hidden" data-section="autotrade" id="autotradeNavBtn">
+      <span class="bottom-nav-icon">🤖</span>
+      <span>自動売買</span>
     </button>
   </nav>
 
