@@ -7,6 +7,7 @@
 import { runOnkabuCheck, sendLine } from './onkabu-notify.js';
 import { tseClosedReason } from './market-calendar.js';
 import { updateHistory, predictNextExpiry, todayJst } from './benefit-expiry.js';
+import { runIncomeCheck } from './income-notify.js';
 import { runBenefitCheck, upcomingBenefits, buildBenefitSection } from './benefit-notify.js';
 import { handleDepositApi } from './deposits.js';
 
@@ -870,7 +871,7 @@ async function handleApi(request, env, path) {
   if (path === '/api/notify/test' && method === 'POST') {
     try {
       const lines = ['恩株管理ツールからのテスト通知です。',
-        'このメッセージが届いていれば、恩株売値の到達と優待期限の通知も届きます。'];
+        'このメッセージが届いていれば、恩株売値の到達・配当優待株の取得単価超え・優待期限の通知も届きます。'];
       const soon = await upcomingBenefits(env);
       lines.push('', soon.length
         ? `▼ 30日以内に期限が来る優待（${soon.length}件）`
@@ -885,7 +886,9 @@ async function handleApi(request, env, path) {
 
   // POST /api/notify/run（定期チェックを今すぐ実行する。到達した銘柄があれば通知も送る）
   if (path === '/api/notify/run' && method === 'POST') {
-    return json(await runOnkabuCheck(env, notifyDeps));
+    const onkabu = await runOnkabuCheck(env, notifyDeps);
+    const income = await runIncomeCheck(env, notifyDeps);
+    return json({ ...onkabu, income });
   }
 
   return err('Not Found', 404);
@@ -1339,7 +1342,7 @@ export default {
 
   // Cron Trigger（wrangler.toml の [triggers]）
   // - 毎日 8:00 JST：優待の期限が近いものを通知（土日祝も実行）
-  // - 取引時間中 30 分ごと：恩株売値の到達を確認
+  // - 取引時間中 30 分ごと：恩株売値の到達と、配当・優待の株が取得単価を上回ったかを確認
   async scheduled(event, env, ctx) {
     if (event.cron === BENEFIT_CRON) {
       ctx.waitUntil(
@@ -1358,7 +1361,11 @@ export default {
     ctx.waitUntil(
       runOnkabuCheck(env, notifyDeps)
         .then(r => console.log('onkabu-check', JSON.stringify(r)))
-        .catch(e => console.error('onkabu-check failed', e)),
+        .catch(e => console.error('onkabu-check failed', e))
+        // 外部取得の回数上限があるので、並べずに順に実行する
+        .then(() => runIncomeCheck(env, notifyDeps))
+        .then(r => console.log('income-check', JSON.stringify(r)))
+        .catch(e => console.error('income-check failed', e)),
     );
   },
 };
