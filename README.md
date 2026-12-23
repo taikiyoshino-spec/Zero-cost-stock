@@ -181,13 +181,11 @@ Zero-cost-stock/
 
 | テーブル | 用途 |
 |----------|------|
-| `stocks` | 購入検討 |
-| `waiting_stocks` | 恩株待ち（旧。2026-12 の整理で資産に移し、今は使っていない） |
-| `achieved_stocks` | 恩株化（旧。同上） |
+| `stocks` | 購入検討（目標数・恩株数・買う口座だけ。今持っている株数は資産から読む） |
 | `benefit_expirations` | 優待期限 |
 | `benefit_templates` | 優待メモのテンプレートと直近 2 回の有効期限（銘柄ごと） |
 | `watchlist` | 検討の権利月（買う前の銘柄） |
-| `holdings` | 資産（保有株）。目的（恩株・配当/優待・長期）、恩株の段階、口座ごとの内訳を持つ。持っている株はここ 1 か所に集約中 |
+| `holdings` | 資産（保有株）。目的（恩株・配当/優待・長期）、恩株の段階、口座ごとの内訳を持つ。持っている株はここ 1 か所だけ |
 | `deposit_accounts` / `deposit_entries` | 預金の口座（CSV の列の設定を含む）と入出金明細。残高だけの手入力は入出金が空の行 |
 | `asset_snapshots` | 総資産の記録（1 日 1 行。株の評価額・取得額・預金残高・内訳） |
 | `stock_meta` | 銘柄ごとの会社名・配当予想（取得元へのアクセスを減らすための保存） |
@@ -202,10 +200,6 @@ Zero-cost-stock/
 |----------|------|------|
 | GET / POST | `/api/stocks` | 購入検討の一覧・追加 |
 | PUT / DELETE | `/api/stocks/:id` | 購入検討の更新・削除 |
-| GET / POST | `/api/waiting-stocks` | 恩株待ちの一覧・追加 |
-| PUT / DELETE | `/api/waiting-stocks/:id` | 恩株待ちの更新・削除 |
-| GET / POST | `/api/achieved-stocks` | 恩株化の一覧・追加 |
-| PUT / DELETE | `/api/achieved-stocks/:id` | 恩株化の更新・削除 |
 | GET / POST | `/api/benefits` | 優待期限の一覧・追加 |
 | PUT / DELETE | `/api/benefits/:id` | 優待期限の更新・削除 |
 | GET | `/api/benefit-templates/:code` | 銘柄の優待メモテンプレートと、予想した次の有効期限（`suggested_expires_at`） |
