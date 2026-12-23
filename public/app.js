@@ -2656,7 +2656,7 @@ function renderStockCsvPreview() {
   html += `<div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>銘柄</th><th class="num-cell">今</th><th class="num-cell">取り込み後</th></tr></thead><tbody>`;
   for (const c of rows) {
     const notes = [];
-    if (c.keep_cost) notes.push('恩株化なので単価は今のまま');
+    if (c.keep_cost) notes.push('恩株化：前からある株は単価を今のまま');
     if (c.others) notes.push(`別の証券会社の ${fmt(c.others)}株はそのまま`);
     if (c.message) notes.push(c.message);
     const after = c.status === 'missing'

@@ -1027,7 +1027,26 @@ async function importHoldings(body, env) {
     if (inc) {
       incoming.delete(h.code);
       const keepCost = h.purpose === 'onkabu' && h.onkabu_stage === 'achieved';
-      const newMine = keepCost ? inc.lots.map(l => ({ ...l, avg_acquisition_price: before.avg })) : inc.lots;
+      // 恩株化：前からある株数までは今の単価、増えた分だけ証券会社の単価にする。
+      // 前からある株は同じ口座（NISA / 特定）から先に当て、余りは別の口座の分に当てる（手入力の NISA の印が違っていても単価を失わない）
+      let newMine = inc.lots;
+      if (keepCost) {
+        const pool = [0, 1].map(n => {
+          const old = mine.filter(o => (Number(o.is_nisa) === 1 ? 1 : 0) === n);
+          return { left: sumOf(old), avg: avgOf(old) };
+        });
+        const kept = inc.lots.map(() => ({ shares: 0, cost: 0 }));
+        for (const sameType of [true, false]) {
+          inc.lots.forEach((l, i) => {
+            const p = pool[sameType ? l.is_nisa : 1 - l.is_nisa];
+            const k = Math.min(l.current_shares - kept[i].shares, p.left);
+            if (k <= 0) return;
+            kept[i].shares += k; kept[i].cost += k * p.avg; p.left -= k;
+          });
+        }
+        newMine = inc.lots.map((l, i) => ({ ...l, avg_acquisition_price: Math.round(
+          (kept[i].cost + (l.current_shares - kept[i].shares) * l.avg_acquisition_price) / l.current_shares * 100) / 100 }));
+      }
       const after = summary(newMine);
       const v = normalizeHolding({ lots: [...others, ...newMine],
                                    ...(h.company_name ? {} : { company_name: inc.name }) }, h);
