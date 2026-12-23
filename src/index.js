@@ -159,9 +159,11 @@ async function scrapeStock(code, opts = { name: true, dividend: true }) {
         if (v >= 0 && v <= 20) yieldValue = v;
       }
 
-      // 正規表現フォールバック
-      if (!dividendPerShare) {
-        const m = html.match(/配当予想.*?([\d,]+\.?\d*)\s*円/s);
+      // 正規表現フォールバック（表から読めなかったときだけ）。
+      // 会社予想が 0 円（無配）のときは 0 のまま使う。0 を「読めなかった」と扱うと、
+      // ページ内の広告など別の「〇〇円」を拾ってしまう（コックスで 1,500 円と出た）
+      if (dividendPerShare === null && !divM) {
+        const m = html.match(/配当予想[^円<>]{0,40}?([\d,]+\.?\d*)\s*円/);
         if (m) dividendPerShare = parseFloat(m[1].replace(/,/g, ''));
       }
       if (yieldValue === null) {
