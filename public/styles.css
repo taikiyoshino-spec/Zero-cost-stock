@@ -1294,5 +1294,7 @@ tbody tr:hover td.input-col {
 .sc-note { display: block; font-size: 10px; color: var(--text-sub); }
 .sc-nisa { display: block; font-size: 10px; color: var(--text-sub); }
 .sc-del { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.lot-row.with-purpose { flex-wrap: wrap; }
+.lot-purpose { flex-basis: 100%; margin-top: 2px; padding: 4px 6px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
 .lot-broker { font-size: 11px; font-weight: 700; color: var(--text-sub); flex-shrink: 0; }
 #csvFile { font-size: 13px; padding: 6px 0; border: none; }

@@ -902,6 +902,8 @@ async function handleApi(request, env, path) {
 // ─── 保有株（資産）の入力チェック ────────────────────────────────────────────────
 
 const HOLDING_PURPOSES = ['onkabu', 'income', 'long'];
+// 内訳（lot）ごとに銘柄の目的と分けられる目的（例：恩株化の銘柄のうち、優待目的で買い足した特定口座の分）
+const LOT_PURPOSES = ['income', 'long'];
 const ONKABU_STAGES    = ['buying', 'waiting', 'achieved'];
 
 // 権利月の配列（JSON 文字列でも配列でも可）を 1〜12 の重複なし昇順の JSON 文字列にする
@@ -933,6 +935,7 @@ function normalizeHolding(body, existing = null) {
     avg_acquisition_price: Number(l.avg_acquisition_price),
     is_nisa: Number(l.is_nisa) === 1 ? 1 : 0,
     ...(BROKERS[l.broker] ? { broker: l.broker } : {}),
+    ...(LOT_PURPOSES.includes(l.purpose) ? { purpose: l.purpose } : {}),
   }));
   for (const l of lots) {
     if (!Number.isInteger(l.current_shares) || l.current_shares <= 0) return '保有数は1以上の整数で入力してください';
@@ -943,13 +946,17 @@ function normalizeHolding(body, existing = null) {
 
   const purpose = pick('purpose') ?? 'long';
   if (!HOLDING_PURPOSES.includes(purpose)) return '目的の指定が正しくありません';
+  // 銘柄の目的と同じ目的が付いた内訳は、印を外す（目的なし＝銘柄の目的）
+  lots = lots.map(l => { if (l.purpose === purpose) { const { purpose: _, ...rest } = l; return rest; } return l; });
+  const mainShares = lots.filter(l => !l.purpose).reduce((a, l) => a + l.current_shares, 0);
+  if (mainShares === 0) return '銘柄の目的のままの口座を1つ以上残してください';
   let stage = null, onKabu = 0;
   if (purpose === 'onkabu') {
     stage = pick('onkabu_stage') ?? 'buying';
     if (!ONKABU_STAGES.includes(stage)) return '恩株の段階の指定が正しくありません';
     onKabu = Number(pick('on_kabu_shares') ?? 0);
     if (!Number.isInteger(onKabu) || onKabu < 0) return '恩株数は0以上の整数で入力してください';
-    if (stage === 'waiting' && onKabu >= shares) return '恩株待ちは、恩株数より多く持っている必要があります';
+    if (stage === 'waiting' && onKabu >= mainShares) return '恩株待ちは、恩株数より多く持っている必要があります';
   }
   const dy = pick('dividend_yield');
   return {
@@ -965,6 +972,29 @@ function normalizeHolding(body, existing = null) {
 
 const holdingBinds = h => [h.company_name, h.shares, h.avg_price, h.purpose, h.onkabu_stage, h.lots,
   h.on_kabu_shares, h.benefit_months, h.dividend_months, h.dividend_yield, h.memo];
+
+/**
+ * 取り込んだ内訳に、前の内訳の目的を引き継ぐ。
+ * 同じ口座（NISA / 特定）に目的の付いた分があれば、その株数（前と同じ数まで）をその目的にし、残りを銘柄の目的のままにする。
+ */
+function splitByOldPurpose(newLots, oldLots) {
+  const out = [];
+  for (const l of newLots) {
+    const same = oldLots.filter(o => (Number(o.is_nisa) === 1 ? 1 : 0) === l.is_nisa);
+    let left = l.current_shares;
+    const byPurpose = {};
+    for (const o of same) if (o.purpose) byPurpose[o.purpose] = (byPurpose[o.purpose] || 0) + (Number(o.current_shares) || 0);
+    const hasMain = same.some(o => !o.purpose);
+    const keys = Object.keys(byPurpose);
+    keys.forEach((p, i) => {
+      // 目的なしの分が前に無ければ、最後の目的に残りを全部入れる
+      const k = !hasMain && i === keys.length - 1 ? left : Math.min(left, byPurpose[p]);
+      if (k > 0) { out.push({ ...l, current_shares: k, purpose: p }); left -= k; }
+    });
+    if (left > 0) out.push({ ...l, current_shares: left });
+  }
+  return out;
+}
 
 // 口座ごとの内訳（lots）に付ける証券会社
 const BROKERS = { sbi: 'SBI証券', rakuten: '楽天証券' };
@@ -1027,24 +1057,26 @@ async function importHoldings(body, env) {
     if (inc) {
       incoming.delete(h.code);
       const keepCost = h.purpose === 'onkabu' && h.onkabu_stage === 'achieved';
+      const split = splitByOldPurpose(inc.lots, mine);
       // 恩株化：前からある株数までは今の単価、増えた分だけ証券会社の単価にする。
       // 前からある株は同じ口座（NISA / 特定）から先に当て、余りは別の口座の分に当てる（手入力の NISA の印が違っていても単価を失わない）
-      let newMine = inc.lots;
+      let newMine = split;
       if (keepCost) {
         const pool = [0, 1].map(n => {
-          const old = mine.filter(o => (Number(o.is_nisa) === 1 ? 1 : 0) === n);
+          const old = mine.filter(o => !o.purpose && (Number(o.is_nisa) === 1 ? 1 : 0) === n);
           return { left: sumOf(old), avg: avgOf(old) };
         });
-        const kept = inc.lots.map(() => ({ shares: 0, cost: 0 }));
+        const kept = split.map(() => ({ shares: 0, cost: 0 }));
         for (const sameType of [true, false]) {
-          inc.lots.forEach((l, i) => {
+          split.forEach((l, i) => {
+            if (l.purpose) return;
             const p = pool[sameType ? l.is_nisa : 1 - l.is_nisa];
             const k = Math.min(l.current_shares - kept[i].shares, p.left);
             if (k <= 0) return;
             kept[i].shares += k; kept[i].cost += k * p.avg; p.left -= k;
           });
         }
-        newMine = inc.lots.map((l, i) => ({ ...l, avg_acquisition_price: Math.round(
+        newMine = split.map((l, i) => ({ ...l, avg_acquisition_price: Math.round(
           (kept[i].cost + (l.current_shares - kept[i].shares) * l.avg_acquisition_price) / l.current_shares * 100) / 100 }));
       }
       const after = summary(newMine);

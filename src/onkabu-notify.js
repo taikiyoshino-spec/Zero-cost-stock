@@ -113,7 +113,12 @@ export async function runOnkabuCheck(env, deps, now = new Date()) {
   const writes = [];
   const nowIso = now.toISOString();
 
-  for (const stock of stocks) {
+  for (const row of stocks) {
+    // 内訳のうち、配当・優待などに分けた分は恩株の計算に入れない
+    let lots = [];
+    try { lots = JSON.parse(row.lots || '[]'); } catch {}
+    const main = Array.isArray(lots) ? lots.filter(l => !l.purpose) : [];
+    const stock = main.length ? { ...row, lots: JSON.stringify(main) } : row;
     // 1 回の実行で外部取得の回数に上限があるため、株価だけを取得する
     const price = await deps.fetchPrice(stock.code).catch(() => null);
     if (price == null) { summary.priceUnavailable.push(stock.code); continue; }

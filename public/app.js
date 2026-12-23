@@ -204,7 +204,7 @@ function getLots(stock) {
 // 口座ごとの内訳に付く証券会社（証券会社の CSV で取り込んだ分）
 const LOT_BROKERS = { sbi: 'SBI', rakuten: '楽天' };
 
-function createLotRow(lot = {}) {
+function createLotRow(lot = {}, opts = {}) {
   const isNisa = (lot.is_nisa ?? 1) !== 0;
   const div = document.createElement('div');
   div.className = 'lot-row';
@@ -213,9 +213,18 @@ function createLotRow(lot = {}) {
     <button type="button" class="lot-nisa-chip" data-nisa="${isNisa ? 1 : 0}">${isNisa ? 'NISA' : '非NISA'}</button>
     <input type="number" class="lot-shares-input" placeholder="保有数" min="0" step="100" value="${lot.current_shares || ''}">
     <span class="lot-unit">株</span>
-    <input type="number" class="lot-avg-input" placeholder="均価" min="0" step="0.01" value="${lot.avg_acquisition_price || ''}">
+    <input type="number" class="lot-avg-input" placeholder="均価" min="0" step="0.01" value="${lot.avg_acquisition_price ?? ''}">
     <span class="lot-unit">円</span>
     <button type="button" class="btn-icon danger lot-remove-btn" title="削除">−</button>`;
+  if (opts.withPurpose) {
+    const sel = document.createElement('select');
+    sel.className = 'lot-purpose';
+    sel.title = 'この口座の分の目的';
+    sel.innerHTML = '<option value="">目的：銘柄と同じ</option><option value="income">目的：配当・優待</option><option value="long">目的：長期</option>';
+    sel.value = LOT_PURPOSES.includes(lot.purpose) ? lot.purpose : '';
+    div.appendChild(sel);
+    div.classList.add('with-purpose');
+  }
   div.querySelector('.lot-nisa-chip').addEventListener('click', function() {
     const next = parseInt(this.dataset.nisa) === 1 ? 0 : 1;
     this.dataset.nisa = next;
@@ -387,6 +396,35 @@ function holdingByCode(code) {
   return holdings.find(h => h.code === code) || null;
 }
 
+// 内訳（lot）ごとに銘柄の目的と分けられる目的。目的の付いていない内訳は銘柄の目的
+const LOT_PURPOSES = ['income', 'long'];
+const lotSplitPurpose = (l, h) => (LOT_PURPOSES.includes(l?.purpose) && l.purpose !== h?.purpose) ? l.purpose : null;
+// 銘柄の目的の内訳（恩株の計算はこれだけで行う）と、目的を分けた内訳
+const mainLots = h => getLots(h).filter(l => !lotSplitPurpose(l, h));
+const splitLots = h => getLots(h).filter(l => lotSplitPurpose(l, h));
+
+// 銘柄を目的ごとの部分に分ける。先頭は銘柄の目的の部分。株数・平均単価はその部分の内訳だけで出す。
+// 分けていない銘柄はそのまま 1 つだけ返す。
+function holdingParts(h) {
+  if (!h) return [];
+  const extra = splitLots(h);
+  if (extra.length === 0) return [h];
+  const part = (lots, purpose) => {
+    const shares = lots.reduce((a, l) => a + (l.current_shares | 0), 0);
+    const cost   = lots.reduce((a, l) => a + (l.current_shares | 0) * (+l.avg_acquisition_price || 0), 0);
+    return { ...h, lots, shares, avg_price: shares ? cost / shares : 0,
+             ...(purpose ? { purpose, onkabu_stage: null, on_kabu_shares: 0, isPart: true } : {}) };
+  };
+  const parts = [part(mainLots(h), null)];
+  for (const p of LOT_PURPOSES) {
+    const ls = extra.filter(l => l.purpose === p);
+    if (ls.length) parts.push(part(ls, p));
+  }
+  return parts.filter(p => p.shares > 0);
+}
+const mainPart = h => holdingParts(h)[0] || h;
+const allParts = () => holdings.flatMap(holdingParts);
+
 // 恩株化の評価額・配当にかける率（非NISA分は税引後で見る）
 function achievedTaxMult(h) {
   const lots = getLots(h);
@@ -396,11 +434,12 @@ function achievedTaxMult(h) {
 }
 
 function deriveLists() {
-  waitingStocks  = holdings.filter(h => h.purpose === 'onkabu' && h.onkabu_stage === 'waiting');
-  achievedStocks = holdings.filter(h => h.purpose === 'onkabu' && h.onkabu_stage === 'achieved')
+  const mains = holdings.map(mainPart);
+  waitingStocks  = mains.filter(h => h.purpose === 'onkabu' && h.onkabu_stage === 'waiting');
+  achievedStocks = mains.filter(h => h.purpose === 'onkabu' && h.onkabu_stage === 'achieved')
     .map(h => ({ ...h, current_shares: h.shares }));
   stocks = purchaseRaw.map(p => {
-    const h = holdingByCode(p.code);
+    const h = holdingByCode(p.code) && mainPart(holdingByCode(p.code));
     return { ...p,
       lots: h ? h.lots : null,
       current_shares: h ? h.shares : 0,
@@ -737,7 +776,7 @@ function updateCalcPreview() {
   const code = $('fieldCode').value.trim();
   const t = parseInt($('fieldTarget').value) || 0;
   const o = parseInt($('fieldOnKabu').value) || 0;
-  const lots = getLots(holdingByCode(code));
+  const lots = holdingByCode(code) ? mainLots(holdingByCode(code)) : [];
   const purchase_nisa = parseInt($('pPurchaseNisaBtn').dataset.nisa);
   if (/^\d{4}$/.test(code)) $('pHoldingInfo').textContent = holdingInfoText(code);
   const cv = calculate({ target_shares: t, on_kabu_shares: o, lots, purchase_nisa }, scraped[code] ?? null);
@@ -760,7 +799,7 @@ function moveToWaiting(stock) {
   const p = s?.closingPrice ?? null;
   const t = stock.target_shares | 0;
   const h = holdingByCode(stock.code);
-  const existingLots = getLots(h);
+  const existingLots = h ? mainLots(h) : [];
   const c = existingLots.reduce((sum, l) => sum + (l.current_shares | 0), 0);
   const purchaseIsNisa = (stock.purchase_nisa ?? 1) !== 0;
   const newPurchase = t - c;
@@ -781,14 +820,14 @@ function moveToWaiting(stock) {
   openHoldingModal(h, {
     title: '恩株待ちへ（実際の株数・単価に直してください）',
     values: { code: stock.code, purpose: 'onkabu', onkabu_stage: 'waiting',
-              on_kabu_shares: stock.on_kabu_shares, lots: moveLots },
+              on_kabu_shares: stock.on_kabu_shares, lots: [...moveLots, ...(h ? splitLots(h) : [])] },
     removePurchaseId: stock.id,
   });
 }
 
 // 恩株待ち → 恩株化：恩株数だけ残して売った状態にする（取得単価は 0＝元本回収済み）
 async function moveToAchieved(h) {
-  const lots = getLots(h);
+  const lots = mainLots(h);
   const is_nisa = lots.some(l => (l.is_nisa ?? 1) === 0) ? 0 : 1;
   const keep = h.on_kabu_shares | 0;
   if (keep <= 0) { alert('恩株数が入っていません。編集で恩株数を入れてください'); return; }
@@ -796,7 +835,7 @@ async function moveToAchieved(h) {
   try {
     await API.put(`/holdings/${h.id}`, {
       onkabu_stage: 'achieved',
-      lots: [{ current_shares: keep, avg_acquisition_price: 0, is_nisa }],
+      lots: [{ current_shares: keep, avg_acquisition_price: 0, is_nisa }, ...splitLots(h)],
     });
     await reloadHoldings();
   } catch (err) { alert(err.message); }
@@ -998,7 +1037,7 @@ $('refreshAllBtn').addEventListener('click', () => {
     : currentSection === 'consider'
     ? (currentConsiderTab === 'watch' ? watchCandidates() : stocks)
     : ({ all: holdings, waiting: waitingStocks, achieved: achievedStocks,
-         income: holdings.filter(h => h.purpose === 'income') }[currentAssetsTab]);
+         income: allParts().filter(h => h.purpose === 'income') }[currentAssetsTab]);
   for (const s of targets) { Cache.clear(s.code); fetchScraped(s.code, true); }
 });
 
@@ -1635,6 +1674,12 @@ function purposeText(h) {
   if (h.purpose === 'onkabu') return STAGE_LABELS[h.onkabu_stage] || '恩株';
   return PURPOSE_LABELS[h.purpose] || '—';
 }
+// 目的を分けた銘柄は、部分ごとのバッジを並べる
+function purposeBadgesHtml(h) {
+  const parts = holdingParts(h);
+  if (parts.length <= 1) return purposeBadgeHtml(h);
+  return parts.map(p => purposeBadgeHtml(p)).join('');
+}
 function purposeBadgeHtml(h) {
   const cls = h.purpose === 'onkabu' ? `pb-${h.onkabu_stage || 'buying'}` : `pb-${h.purpose}`;
   return `<span class="purpose-badge ${cls}">${escHtml(purposeText(h))}</span>`;
@@ -1696,7 +1741,7 @@ function renderHoldings() {
     const tr = document.createElement('tr');
     tr.dataset.hid  = h.id;
     tr.dataset.code = h.code;
-    tr.innerHTML = `${c.code}${c.name.replace('</span></td>', `</span>${purposeBadgeHtml(h)}</td>`)}
+    tr.innerHTML = `${c.code}${c.name.replace('</span></td>', `</span>${purposeBadgesHtml(h)}</td>`)}
       <td class="num-cell">${c.cell(fmtYen(c.v.value))}</td>
       <td class="num-cell ${signCls(c.v.pl)}">${c.cell(fmtYen(c.v.pl) + plRateHtml(c.v.rate))}</td>
       <td class="num-cell desktop-only">${c.cell(fmtYen(c.v.price))}</td>
@@ -1711,7 +1756,7 @@ function renderIncome() {
   const tbody = $('incomeTableBody');
   if (!tbody) return;
   tbody.innerHTML = '';
-  const list = holdings.filter(h => h.purpose === 'income');
+  const list = allParts().filter(h => h.purpose === 'income');
   if (list.length === 0) {
     tbody.innerHTML = `<tr class="empty-row"><td colspan="8"><span class="empty-icon">💰</span>配当・優待が目的の保有株はありません。</td></tr>`;
     return;
@@ -1742,7 +1787,9 @@ function openHoldingDrawer(id) {
   $('drawerTitle').textContent = `${h.code} ${holdingName(h)}`;
   $('drawerBody').innerHTML = buildDrawer([
     { title: '保有', rows: [
-      { label: '目的',         value: purposeBadgeHtml(h) },
+      { label: '目的',         value: holdingParts(h).length > 1
+          ? holdingParts(h).map(p => `${purposeBadgeHtml(p)} ${fmt(p.shares)}株・${fmtUnitPrice(p.avg_price)}`).join('<br>')
+          : purposeBadgeHtml(h) },
       { label: '口座',         value: lotsSummary(h) },
       { label: '保有数',       value: fmt(h.shares) + '株' },
       { label: '取得平均単価', value: fmtUnitPrice(h.avg_price) },
@@ -1839,7 +1886,7 @@ function openHoldingModal(item = null, opts = {}) {
   const lots = Array.isArray(v.lots) ? v.lots : getLots(v);
   const box = $('hLotsContainer');
   box.innerHTML = '';
-  (lots.length ? lots : [{}]).forEach(l => box.appendChild(createLotRow(l)));
+  (lots.length ? lots : [{}]).forEach(l => box.appendChild(createLotRow(l, { withPurpose: true })));
   setChips('hMonthChips', parseMonths(v.benefit_months));
   setChips('hDivMonthChips', parseMonths(v.dividend_months));
   $('hFieldMemo').value = v.memo ?? '';
@@ -1870,7 +1917,7 @@ function closeHoldingModal() {
 
 $('hCancelBtn').addEventListener('click', closeHoldingModal);
 holdingModal.addEventListener('click', e => { if (e.target === holdingModal) closeHoldingModal(); });
-$('hAddLotBtn').addEventListener('click', () => $('hLotsContainer').appendChild(createLotRow()));
+$('hAddLotBtn').addEventListener('click', () => $('hLotsContainer').appendChild(createLotRow({}, { withPurpose: true })));
 
 // コード入力 → 銘柄名と株価を出して、合っているか確認できるようにする
 $('hFieldCode').addEventListener('input', function() {
@@ -1933,7 +1980,8 @@ holdingForm.addEventListener('submit', async e => {
     if (av === '') { alert('取得単価を入力してください（恩株化した株は 0）'); return; }
     lots.push({ current_shares: shares, avg_acquisition_price: Number(av),
                 is_nisa: parseInt(row.querySelector('.lot-nisa-chip').dataset.nisa),
-                ...(row.dataset.broker ? { broker: row.dataset.broker } : {}) });
+                ...(row.dataset.broker ? { broker: row.dataset.broker } : {}),
+                ...(row.querySelector('.lot-purpose')?.value ? { purpose: row.querySelector('.lot-purpose').value } : {}) });
   }
   if (lots.length === 0) { alert('保有数と取得単価を入力してください'); return; }
   const purpose = $('hFieldPurpose').value;
@@ -2436,7 +2484,7 @@ function dashboardFigures() {
   const missing = holdings.some(h => scraped[h.code]?.closingPrice == null);
   const groups = Object.fromEntries(DASH_GROUPS.map(g => [g.key, 0]));
   let stockValue = 0, stockCost = 0;
-  for (const h of holdings) {
+  for (const h of allParts()) {
     const v = holdingValues(h);
     stockCost += v.cost;
     if (v.value != null) { stockValue += v.value; groups[holdingGroup(h)] += v.value; }
