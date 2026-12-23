@@ -166,7 +166,7 @@ export async function handleDepositApi(request, env, path) {
   // ── 総資産の記録（ダッシュボードの推移）──────────────────────────────────────
   if (path === '/api/snapshots' && method === 'GET') {
     const { results } = await DB.prepare(
-      'SELECT date, stock_value, stock_cost, deposit_value, detail FROM asset_snapshots ORDER BY date ASC'
+      'SELECT date, stock_value, stock_cost, deposit_value, fund_value, fund_cost, detail FROM asset_snapshots ORDER BY date ASC'
     ).all();
     return json(results);
   }
@@ -177,15 +177,18 @@ export async function handleDepositApi(request, env, path) {
     const stock_value = Math.round(Number(body.stock_value));
     const stock_cost = Math.round(Number(body.stock_cost ?? 0));
     const deposit_value = Math.round(Number(body.deposit_value));
-    if (![stock_value, stock_cost, deposit_value].every(isYen)) return err('金額が正しくありません');
+    const fund_value = Math.round(Number(body.fund_value ?? 0));
+    const fund_cost = Math.round(Number(body.fund_cost ?? 0));
+    if (![stock_value, stock_cost, deposit_value, fund_value, fund_cost].every(isYen)) return err('金額が正しくありません');
     const detail = JSON.stringify(body.detail ?? {}).slice(0, 4000);
     const date = todayJst();
     await DB.prepare(`
-      INSERT INTO asset_snapshots (date, stock_value, stock_cost, deposit_value, detail)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO asset_snapshots (date, stock_value, stock_cost, deposit_value, fund_value, fund_cost, detail)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(date) DO UPDATE SET stock_value = excluded.stock_value, stock_cost = excluded.stock_cost,
-        deposit_value = excluded.deposit_value, detail = excluded.detail, updated_at = datetime('now')`
-    ).bind(date, stock_value, stock_cost, deposit_value, detail).run();
+        deposit_value = excluded.deposit_value, fund_value = excluded.fund_value, fund_cost = excluded.fund_cost,
+        detail = excluded.detail, updated_at = datetime('now')`
+    ).bind(date, stock_value, stock_cost, deposit_value, fund_value, fund_cost, detail).run();
     return json({ date });
   }
 

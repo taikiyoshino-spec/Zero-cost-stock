@@ -8,6 +8,7 @@ import { runOnkabuCheck, sendLine } from './onkabu-notify.js';
 import { tseClosedReason } from './market-calendar.js';
 import { updateHistory, predictNextExpiry, todayJst } from './benefit-expiry.js';
 import { runIncomeCheck } from './income-notify.js';
+import { handleFundApi } from './funds.js';
 import { runBenefitCheck, upcomingBenefits, buildBenefitSection } from './benefit-notify.js';
 import { handleDepositApi } from './deposits.js';
 
@@ -569,6 +570,12 @@ async function handleApi(request, env, path) {
   // 預金・総資産の記録（src/deposits.js）
   if (path.startsWith('/api/deposit') || path === '/api/snapshots') {
     const res = await handleDepositApi(request, env, path);
+    if (res) return res;
+  }
+
+  // 投資信託（src/funds.js）
+  if (path === '/api/funds' || path.startsWith('/api/funds/')) {
+    const res = await handleFundApi(request, env, path);
     if (res) return res;
   }
 

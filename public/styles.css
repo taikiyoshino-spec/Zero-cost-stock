@@ -1326,3 +1326,11 @@ tbody tr:hover td.input-col {
 .at-orders { max-height: 600px; overflow-y: auto; }
 .at-wait { font-size: 18px; font-weight: 800; }
 .at-sub { font-size: 13px; font-weight: 700; margin-top: 12px; }
+
+/* ─── 投資信託 ─────────────────────────────────────────────────────────────── */
+.slot-6 { background: #7d5bd6; }
+.fund-hint { margin: 0 0 8px; }
+.fund-card { grid-template-areas: "bank bank" "name name" "bal pl" "meta meta"; }
+.fund-pl { grid-area: pl; justify-self: end; font-size: 13px; font-variant-numeric: tabular-nums; }
+.fund-meta { grid-area: meta; font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.fund-del { margin-right: auto; color: var(--danger); }

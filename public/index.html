@@ -41,6 +41,7 @@
     <button class="tab-btn hidden" data-tab="waiting" data-section="assets">恩株待ち</button>
     <button class="tab-btn hidden" data-tab="achieved" data-section="assets">恩株化</button>
     <button class="tab-btn hidden" data-tab="income" data-section="assets">配当・優待</button>
+    <button class="tab-btn hidden" data-tab="fund" data-section="assets">投信</button>
     <button class="tab-btn hidden" data-tab="deposit" data-section="assets">預金</button>
   </nav>
 
@@ -84,6 +85,16 @@
       </section>
 
       <section class="dash-card">
+        <h2 class="dash-title">投資信託</h2>
+        <div class="dash-kpis">
+          <div class="dash-kpi"><span class="dash-kpi-label">評価額</span><span class="dash-kpi-value" id="dashFundValue">—</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">取得額</span><span class="dash-kpi-value" id="dashFundCost">—</span></div>
+          <div class="dash-kpi"><span class="dash-kpi-label">損益</span><span class="dash-kpi-value" id="dashFundPl">—</span></div>
+        </div>
+        <p class="dash-note" id="dashFundNote"></p>
+      </section>
+
+      <section class="dash-card">
         <h2 class="dash-title">総資産の推移</h2>
         <div class="dash-trend" id="dashTrend"></div>
         <p class="dash-note">アプリを開いた日に、その日の値を1つ記録しています（開かなかった日は空きます）。</p>
@@ -108,6 +119,29 @@
     </div>
     <main class="main-content">
       <div class="dep-list" id="depList"></div>
+    </main>
+  </div>
+
+  <!-- ══ 資産：投資信託タブ ══ -->
+  <div id="tab-fund" class="tab-panel hidden">
+    <div class="holdings-summary">
+      <div class="hs-item">
+        <span class="hs-label">評価額</span>
+        <span class="hs-value" id="fundValue">—</span>
+      </div>
+      <div class="hs-item">
+        <span class="hs-label">取得額</span>
+        <span class="hs-value" id="fundCost">—</span>
+      </div>
+      <div class="hs-item">
+        <span class="hs-label">損益</span>
+        <span class="hs-value" id="fundProfit">—</span>
+      </div>
+      <button type="button" class="hs-tool-btn" id="fundCsvBtn">📄 証券会社の CSV</button>
+    </div>
+    <main class="main-content">
+      <p class="field-hint fund-hint">基準価額は CSV を取り込んだ日（手入力ならその日付）の値です。毎日は変わりません。</p>
+      <div class="dep-list" id="fundList"></div>
     </main>
   </div>
 
@@ -706,6 +740,68 @@
   </div>
 
   <!-- ══ 資産：証券会社の保有一覧 CSV 取り込みモーダル ══ -->
+  <!-- ══ 投資信託の追加・編集モーダル ══ -->
+  <div class="modal-overlay" id="fundModal" role="dialog" aria-modal="true" aria-labelledby="fundModalTitle">
+    <div class="modal-box">
+      <h2 class="modal-title" id="fundModalTitle">投信 追加</h2>
+      <form id="fundForm" novalidate>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="fundName">ファンド名 <span class="required">*</span></label>
+            <input type="text" id="fundName" maxlength="120" placeholder="例: eMAXIS Slim 全世界株式（オール・カントリー）">
+          </div>
+        </div>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="fundBroker">証券会社</label>
+            <select id="fundBroker">
+              <option value="">手入力（指定なし）</option>
+              <option value="sbi">SBI証券</option>
+              <option value="rakuten">楽天証券</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="fundAccount">口座</label>
+            <select id="fundAccount">
+              <option value="tsumitate">NISA つみたて投資枠</option>
+              <option value="growth">NISA 成長投資枠</option>
+              <option value="old_tsumitate">旧つみたてNISA</option>
+              <option value="old_nisa">旧NISA（一般）</option>
+              <option value="tokutei">特定</option>
+              <option value="ippan">一般</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="fundUnits">口数 <span class="required">*</span></label>
+            <input type="number" id="fundUnits" step="1" min="1" inputmode="numeric" placeholder="例: 235056">
+          </div>
+          <div class="form-group">
+            <label for="fundAvg">平均取得単価（円 / 1万口）</label>
+            <input type="number" id="fundAvg" step="0.01" min="0" inputmode="decimal" placeholder="例: 28930">
+          </div>
+        </div>
+        <div class="form-row two-col">
+          <div class="form-group">
+            <label for="fundNav">基準価額（円 / 1万口）</label>
+            <input type="number" id="fundNav" step="0.01" min="0" inputmode="decimal" placeholder="例: 36835">
+          </div>
+          <div class="form-group">
+            <label for="fundNavDate">基準価額の日付</label>
+            <input type="date" id="fundNavDate">
+          </div>
+        </div>
+        <span class="field-hint">証券会社を選んだものは、その証券会社の CSV を取り込むと上書き（CSV に無ければ削除）されます。</span>
+        <div class="form-actions">
+          <button type="button" class="btn-cancel fund-del hidden" id="fundDelete">削除</button>
+          <button type="button" class="btn-cancel" id="fundCancel">キャンセル</button>
+          <button type="submit" class="btn-save" id="fundSave">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="stockCsvModal" role="dialog" aria-modal="true" aria-labelledby="stockCsvTitle">
     <div class="modal-box csv-box">
       <h2 class="modal-title" id="stockCsvTitle">証券会社の CSV を取り込む</h2>
@@ -722,7 +818,7 @@
           <input type="file" id="scFile" accept=".csv,text/csv">
         </div>
       </div>
-      <span class="field-hint">ファイルはこの画面の中で読み、銘柄コード・株数・平均取得単価・NISAかどうかだけを送ります。恩株などの分け方やメモは変わりません。</span>
+      <span class="field-hint">ファイルはこの画面の中で読み、株は銘柄コード・株数・平均取得単価・NISAかどうか、投資信託はファンド名・口座・口数・取得単価・基準価額だけを送ります。恩株などの分け方やメモは変わりません。</span>
       <div class="csv-preview" id="scPreview"></div>
       <div class="form-actions">
         <button type="button" class="btn-cancel" id="scCancel">キャンセル</button>

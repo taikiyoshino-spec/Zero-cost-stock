@@ -319,13 +319,13 @@ const $ = id => document.getElementById(id);
 
 const PANELS = {
   consider: { purchase: 'tab-purchase', watch: 'tab-watch' },
-  assets:   { all: 'tab-holdings', waiting: 'tab-waiting', achieved: 'tab-achieved', income: 'tab-income', deposit: 'tab-deposit' },
+  assets:   { all: 'tab-holdings', waiting: 'tab-waiting', achieved: 'tab-achieved', income: 'tab-income', fund: 'tab-fund', deposit: 'tab-deposit' },
 };
 // タブのない画面
 const SINGLE_PANELS = { home: 'tab-home', yuutai: 'tab-benefit', autotrade: 'tab-autotrade' };
 const ADD_LABELS = {
   consider: { purchase: '銘柄追加', watch: 'ウォッチ追加' },
-  assets:   { all: '保有株追加', waiting: '保有株追加', achieved: '保有株追加', income: '保有株追加', deposit: '口座追加' },
+  assets:   { all: '保有株追加', waiting: '保有株追加', achieved: '保有株追加', income: '保有株追加', fund: '投信追加', deposit: '口座追加' },
 };
 
 function currentTabOf(section) {
@@ -1023,6 +1023,7 @@ $('addBtn').addEventListener('click', () => {
     return;
   }
   if (currentAssetsTab === 'deposit') { openDepAccountModal(); return; }
+  if (currentAssetsTab === 'fund') { openFundModal(); return; }
   // 資産：開いているタブに合わせて目的・段階を選んだ状態で開く
   const preset = {
     all:      { purpose: 'long' },
@@ -1035,6 +1036,7 @@ $('addBtn').addEventListener('click', () => {
 $('refreshAllBtn').addEventListener('click', () => {
   if (currentSection === 'yuutai') return;
   if (currentSection === 'assets' && currentAssetsTab === 'deposit') { reloadDeposits(); return; }
+  if (currentSection === 'assets' && currentAssetsTab === 'fund') { reloadFunds(); return; }
   const targets = currentSection === 'home' ? holdings
     : currentSection === 'consider'
     ? (currentConsiderTab === 'watch' ? watchCandidates() : stocks)
@@ -2467,12 +2469,14 @@ function lineChart(el, points, { label }) {
 // 数字を見せるだけ。売買のすすめは出さない。
 
 // 内訳の並び（色はこの順で固定。並びは金額によらない）
+// slot は色の番号（あとから足した投資信託は 6 にして、今までの色を変えない）
 const DASH_GROUPS = [
-  { key: 'onkabu',   label: '恩株（買い増し・待ち）' },
-  { key: 'achieved', label: '恩株化' },
-  { key: 'income',   label: '配当・優待' },
-  { key: 'long',     label: '長期' },
-  { key: 'deposit',  label: '預金' },
+  { key: 'onkabu',   label: '恩株（買い増し・待ち）', slot: 1 },
+  { key: 'achieved', label: '恩株化', slot: 2 },
+  { key: 'income',   label: '配当・優待', slot: 3 },
+  { key: 'long',     label: '長期', slot: 4 },
+  { key: 'fund',     label: '投資信託', slot: 6 },
+  { key: 'deposit',  label: '預金', slot: 5 },
 ];
 
 function holdingGroup(h) {
@@ -2493,9 +2497,12 @@ function dashboardFigures() {
   }
   const deposit = depositTotal();
   groups.deposit = deposit;
+  const ft = fundTotals();
+  groups.fund = ft.value;
   return { ready: holdingsLoaded && depositsLoaded && !anyLoad && !missing,
            anyLoad: anyLoad || !holdingsLoaded || !depositsLoaded, stockValue, stockCost, deposit,
-           total: stockValue + deposit, groups };
+           fundValue: ft.value, fundCost: ft.cost,
+           total: stockValue + ft.value + deposit, groups };
 }
 
 let snapshotSavedToday = false;
@@ -2510,14 +2517,14 @@ function renderDashboard() {
   const today = todayLocal();
   const prev = [...snapshots].reverse().find(s => s.date < today);
   if (!wait && prev) {
-    const diff = f.total - (prev.stock_value + prev.deposit_value);
+    const diff = f.total - snapTotal(prev);
     $('dashTotalSub').innerHTML = `前回の記録（${fmtYmd(prev.date)}）から <span class="${signCls(diff)}">${signedYen(diff)}</span>`;
   } else {
-    $('dashTotalSub').textContent = wait ? '' : `株 ${fmtYen(f.stockValue)} ＋ 預金 ${fmtYen(f.deposit)}`;
+    $('dashTotalSub').textContent = wait ? '' : `株 ${fmtYen(f.stockValue)} ＋ 投信 ${fmtYen(f.fundValue)} ＋ 預金 ${fmtYen(f.deposit)}`;
   }
 
   // 内訳の帯と一覧
-  const shown = DASH_GROUPS.map((g, i) => ({ ...g, slot: i + 1, value: f.groups[g.key] }));
+  const shown = DASH_GROUPS.map(g => ({ ...g, value: f.groups[g.key] }));
   const sum = shown.reduce((s, g) => s + g.value, 0);
   $('dashBar').innerHTML = (!wait && sum > 0)
     ? shown.filter(g => g.value > 0).map(g =>
@@ -2527,7 +2534,7 @@ function renderDashboard() {
     <li class="${g.value > 0 ? '' : 'is-zero'}">
       <span class="dash-swatch slot-${g.slot}"></span>
       <span class="dash-legend-label">${g.label}</span>
-      <span class="dash-legend-value">${g.key !== 'deposit' && wait ? '—' : fmtYen(g.value)}</span>
+      <span class="dash-legend-value">${!['deposit', 'fund'].includes(g.key) && wait ? '—' : fmtYen(g.value)}</span>
       <span class="dash-legend-pct">${!wait && sum > 0 ? `${(g.value / sum * 100).toFixed(1)}%` : ''}</span>
     </li>`).join('');
 
@@ -2538,9 +2545,20 @@ function renderDashboard() {
   $('dashStockPl').textContent    = wait ?? signedYen(pl);
   $('dashStockPl').className      = `dash-kpi-value ${wait ? '' : signCls(pl)}`;
 
+  // 投資信託の合計
+  const fpl = f.fundValue - f.fundCost;
+  $('dashFundValue').textContent = funds.length ? fmtYen(f.fundValue) : '—';
+  $('dashFundCost').textContent  = funds.length ? fmtYen(f.fundCost) : '—';
+  $('dashFundPl').textContent    = funds.length ? signedYen(fpl) : '—';
+  $('dashFundPl').className      = `dash-kpi-value ${funds.length ? signCls(fpl) : ''}`;
+  const navDate = funds.map(x => x.nav_date).filter(Boolean).sort()[0];
+  $('dashFundNote').textContent = funds.length
+    ? (navDate ? `基準価額は ${fmtYmd(navDate)} 時点（CSV を取り込んだ日）の値です。` : '')
+    : '資産の「投信」タブで登録するか、証券会社の CSV を取り込むと出ます。';
+
   // 推移（今日の値は記録前でも線に含める）
   const points = snapshots.filter(s => s.date !== today)
-    .map(s => ({ date: s.date, value: s.stock_value + s.deposit_value }));
+    .map(s => ({ date: s.date, value: snapTotal(s) }));
   if (!wait) points.push({ date: today, value: f.total });
   lineChart($('dashTrend'), points, { label: '総資産' });
 
@@ -2553,17 +2571,151 @@ async function saveSnapshot(f) {
   const detail = { groups: f.groups,
     accounts: depAccounts.map(a => ({ id: a.id, name: a.name, balance: a.balance ?? 0 })) };
   try {
-    await API.post('/snapshots', { stock_value: f.stockValue, stock_cost: f.stockCost, deposit_value: f.deposit, detail });
+    await API.post('/snapshots', { stock_value: f.stockValue, stock_cost: f.stockCost, deposit_value: f.deposit,
+                                   fund_value: Math.round(f.fundValue), fund_cost: Math.round(f.fundCost), detail });
     snapshots = await API.get('/snapshots');
   } catch { snapshotSavedToday = false; }
 }
 
 let depositsLoaded = false;
 async function loadDashboardData() {
-  [depAccounts, snapshots] = await Promise.all([API.get('/deposit-accounts'), API.get('/snapshots')]);
+  [depAccounts, snapshots, funds] = await Promise.all([API.get('/deposit-accounts'), API.get('/snapshots'), API.get('/funds')]);
   depositsLoaded = true;
   renderDeposits();
+  renderFunds();
   renderDashboard();
+}
+
+// ─── 投資信託 ─────────────────────────────────────────────────────────────────
+// 証券会社とはつながない。手入力か、証券会社の保有一覧 CSV（株と同じファイル）を画面の中で読む。
+// 基準価額・取得単価は 1 万口あたり。基準価額は自動では取りに行かないので、CSV を取り込んだ日の値のまま。
+
+const FUND_ACCOUNT_LABELS = {
+  tsumitate: 'NISA つみたて', growth: 'NISA 成長', old_tsumitate: '旧つみたてNISA', old_nisa: '旧NISA',
+  tokutei: '特定', ippan: '一般',
+};
+let funds = [];
+
+function fundValues(x) {
+  const cost  = x.units * (x.avg_cost || 0) / 10000;
+  const value = x.nav != null ? x.units * x.nav / 10000 : null;
+  return { cost, value, pl: value != null ? value - cost : null };
+}
+function fundTotals() {
+  let value = 0, cost = 0;
+  for (const x of funds) { const v = fundValues(x); cost += v.cost; value += v.value ?? v.cost; }
+  return { value, cost };
+}
+const snapTotal = s => s.stock_value + s.deposit_value + (s.fund_value || 0);
+
+async function reloadFunds() {
+  funds = await API.get('/funds');
+  renderFunds();
+  renderDashboard();
+}
+
+function renderFunds() {
+  const list = $('fundList');
+  if (!list) return;
+  const t = fundTotals();
+  $('fundValue').textContent  = funds.length ? fmtYen(t.value) : '—';
+  $('fundCost').textContent   = funds.length ? fmtYen(t.cost) : '—';
+  $('fundProfit').textContent = funds.length ? signedYen(t.value - t.cost) : '—';
+  $('fundProfit').className   = `hs-value ${funds.length ? signCls(t.value - t.cost) : ''}`;
+  if (!funds.length) {
+    list.innerHTML = `<div class="dep-empty"><span class="empty-icon">📈</span>投資信託が登録されていません。右上の「投信追加」か、「📄 証券会社の CSV」から登録できます。</div>`;
+    return;
+  }
+  list.innerHTML = funds.map(x => {
+    const v = fundValues(x);
+    const pct = v.cost > 0 && v.pl != null ? `（${v.pl >= 0 ? '+' : '−'}${Math.abs(v.pl / v.cost * 100).toFixed(1)}%）` : '';
+    const where = [x.broker ? BROKER_LABELS[x.broker] : '手入力', FUND_ACCOUNT_LABELS[x.account] || x.account].join('・');
+    return `
+    <button type="button" class="dep-card fund-card" data-fund-id="${x.id}">
+      <span class="dep-bank">${escHtml(where)}</span>
+      <span class="dep-name">${escHtml(x.name)}</span>
+      <span class="dep-balance">${v.value != null ? fmtYen(Math.round(v.value)) : '基準価額 未入力'}</span>
+      <span class="fund-pl ${signCls(v.pl)}">${v.pl != null ? signedYen(Math.round(v.pl)) + pct : ''}</span>
+      <span class="fund-meta">${fmt(x.units)}口・取得 ${fmt(x.avg_cost, 0)}円 → ${x.nav != null ? fmt(x.nav, 0) + '円' : '—'}（1万口）${x.nav_date ? `・${fmtYmd(x.nav_date)} 時点` : ''}</span>
+    </button>`;
+  }).join('');
+}
+
+$('fundList').addEventListener('click', e => {
+  const card = e.target.closest('.fund-card');
+  if (card) openFundModal(funds.find(x => x.id === Number(card.dataset.fundId)));
+});
+$('fundCsvBtn').addEventListener('click', () => openStockCsvModal());
+
+let editingFundId = null;
+function openFundModal(x = null) {
+  editingFundId = x?.id ?? null;
+  $('fundModalTitle').textContent = x ? '投信 編集' : '投信 追加';
+  $('fundName').value = x?.name ?? '';
+  $('fundBroker').value = x?.broker ?? '';
+  $('fundAccount').value = x?.account ?? 'tsumitate';
+  $('fundUnits').value = x?.units ?? '';
+  $('fundAvg').value = x?.avg_cost ?? '';
+  $('fundNav').value = x?.nav ?? '';
+  $('fundNavDate').value = x?.nav_date ?? todayLocal();
+  $('fundDelete').classList.toggle('hidden', !x);
+  $('fundModal').classList.add('open');
+  setTimeout(() => $('fundName').focus(), 50);
+}
+function closeFundModal() { $('fundModal').classList.remove('open'); editingFundId = null; }
+$('fundCancel').addEventListener('click', closeFundModal);
+$('fundModal').addEventListener('click', e => { if (e.target === $('fundModal')) closeFundModal(); });
+$('fundDelete').addEventListener('click', async () => {
+  const x = funds.find(f => f.id === editingFundId);
+  if (!x || !confirm(`「${x.name}」を消します。よろしいですか？`)) return;
+  try {
+    await API.delete(`/funds/${x.id}`);
+    closeFundModal();
+    await reloadFunds();
+  } catch (err) { alert(err.message); }
+});
+$('fundForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const num = id => $(id).value === '' ? null : Number($(id).value);
+  const body = { name: $('fundName').value.trim(), broker: $('fundBroker').value || null, account: $('fundAccount').value,
+                 units: num('fundUnits'), avg_cost: num('fundAvg') ?? 0, nav: num('fundNav'), nav_date: $('fundNavDate').value || null };
+  if (!body.name) { alert('ファンド名を入れてください'); return; }
+  if (!Number.isInteger(body.units) || body.units <= 0) { alert('口数を入れてください'); return; }
+  const btn = $('fundSave'); btn.disabled = true;
+  try {
+    if (editingFundId) await API.put(`/funds/${editingFundId}`, body);
+    else               await API.post('/funds', body);
+    closeFundModal();
+    await reloadFunds();
+  } catch (err) { alert(err.message); }
+  finally { btn.disabled = false; }
+});
+
+// CSV の取り込み画面に出す、投資信託の差分
+function fundCsvChanged(st) {
+  return (st.fundChanges || []).some(c => c.status !== 'same');
+}
+function fundCsvPreviewHtml(st, broker) {
+  const ch = st.fundChanges || [];
+  if (!st.funds.length) {
+    return `<p class="field-hint">投資信託はこの CSV にありませんでした（アプリに入っている${escHtml(broker)}の投資信託はそのままです）。</p>`;
+  }
+  const label = { new: '追加', update: '変わる', same: '変わらない', missing: '消す' };
+  const order = { new: 0, update: 1, missing: 2, same: 3 };
+  const cell = x => x ? `${fmt(x.units)}口<br>${x.nav != null ? fmtYen(Math.round(x.units * x.nav / 10000)) : '—'}` : '—';
+  let html = `<div class="csv-msg ok">投資信託：${st.funds.length}件を読みました（追加 ${ch.filter(c => c.status === 'new').length}・変わる ${ch.filter(c => c.status === 'update').length}）</div>`;
+  if (ch.some(c => c.status === 'missing')) {
+    html += `<p class="field-hint">「消す」は、アプリに入っている${escHtml(broker)}の投資信託のうち CSV に無いものです（解約したとみなします）。</p>`;
+  }
+  html += '<div class="sc-table-wrap"><table class="sc-table"><thead><tr><th>ファンド</th><th class="num-cell">今</th><th class="num-cell">取り込み後</th></tr></thead><tbody>';
+  for (const c of [...ch].sort((a, b) => order[a.status] - order[b.status])) {
+    const badge = c.status === 'missing' ? 'error' : c.status;
+    html += `<tr class="sc-row sc-${c.status}"><td>${escHtml(c.name)}
+      <span class="sc-note">${escHtml(FUND_ACCOUNT_LABELS[c.account] || c.account)}</span>
+      <span class="sc-badge sc-b-${badge}">${label[c.status]}</span></td>
+      <td class="num-cell">${cell(c.before)}</td><td class="num-cell">${c.status === 'missing' ? '—' : cell(c.after)}</td></tr>`;
+  }
+  return html + '</tbody></table></div>';
 }
 
 // ─── 証券会社の保有一覧 CSV ─────────────────────────────────────────────────────
@@ -2590,14 +2742,47 @@ function parseBrokerCsv(rows) {
   const lots = new Map();   // "code|nisa" → { code, is_nisa, shares, cost }
   const names = {};
   const skipped = [];
-  let cols = null, section = '';
+  const fundMap = new Map();  // "名前|口座" → { name, account, units, cost, nav }
+  const addFund = (name, acctText, unitsS, avgS, navS) => {
+    name = String(name || '').replace(/\s+/g, ' ').trim();
+    const units = parseNum(unitsS), avg = parseNum(avgS), nav = parseNum(navS);
+    if (!name || !/[^\d.,+\-\s]/.test(name)) return false;
+    if (unitsS == null || units === null || Number.isNaN(units)) return false;   // 見出しや合計の行
+    if (!Number.isInteger(units) || units <= 0 || !Number.isFinite(avg) || avg < 0 || !Number.isFinite(nav) || nav < 0) {
+      skipped.push(`${name}（口数か単価が読めません）`); return true;
+    }
+    const account = fundAccountOf(acctText);
+    const key = `${name}|${account}`;
+    const cur = fundMap.get(key) || { name, account, units: 0, cost: 0, nav };
+    cur.units += units; cur.cost += units * avg; cur.nav = nav;
+    fundMap.set(key, cur);
+    return true;
+  };
+  let cols = null, fcols = null, section = '';
   for (const r of rows) {
     const cells = r.map(c => c.normalize('NFKC').trim());
+    // SBI証券の投資信託の見出し（ファンド名・数量・取得単価・現在値）
+    const fName = findCsvCol(cells, /ファンド名/);
+    if (fName >= 0) {
+      fcols = { name: fName, units: findCsvCol(cells, /^数量$|保有数量|口数/), avg: findCsvCol(cells, /取得単価|平均取得/),
+                nav: findCsvCol(cells, /^現在値$|基準価額/) };
+      cols = null;
+      continue;
+    }
+    if (fcols && fcols.units >= 0 && !/合計/.test(cells[0] || '')
+        && addFund(cells[fcols.name], section, cells[fcols.units], cells[fcols.avg], cells[fcols.nav])) continue;
+    // 楽天証券：種別が「投資信託」の行
+    if (cols && cols.type >= 0 && /投資信託/.test(cells[cols.type] || '')) {
+      addFund(cells[cols.name], cols.acct >= 0 ? cells[cols.acct] : section, cells[cols.sh], cells[cols.pr], cells[cols.nav]);
+      continue;
+    }
     const code = findCsvCol(cells, /コード|ティッカー/);
     const sh   = findCsvCol(cells, /数量|保有数|株数/, /注文|売却|単位/);
     const pr   = findCsvCol(cells, /取得単価|平均取得|取得価額|取得価格/, /金額|総額|合計/);
     if (code >= 0 && sh >= 0 && pr >= 0) {
-      cols = { code, sh, pr, name: findCsvCol(cells, /^銘柄(名)?$|銘柄名/), acct: findCsvCol(cells, /口座|預り|預かり/) };
+      cols = { code, sh, pr, name: findCsvCol(cells, /^銘柄(名)?$|銘柄名/), acct: findCsvCol(cells, /口座|預り|預かり/),
+               type: findCsvCol(cells, /^種別$/), nav: findCsvCol(cells, /^現在値$/) };
+      fcols = null;
       continue;
     }
     const m = cols && (cells[cols.code] || '').match(/^([0-9]{3}[0-9A-Z])(?![0-9A-Za-z])\s*(.*)$/);
@@ -2630,7 +2815,20 @@ function parseBrokerCsv(rows) {
     items.get(l.code).lots.push({ current_shares: l.shares, is_nisa: l.is_nisa,
       avg_acquisition_price: Math.round(l.cost / l.shares * 100) / 100 });
   }
-  return { items: [...items.values()], skipped, foundHeader: !!cols };
+  const funds = [...fundMap.values()].map(x => ({ name: x.name, account: x.account, units: x.units,
+    avg_cost: Math.round(x.cost / x.units * 100) / 100, nav: x.nav }));
+  return { items: [...items.values()], funds, skipped, foundHeader: !!cols || funds.length > 0 };
+}
+
+// 投資信託の口座の種類（CSV の口座欄や区切りの見出しから）
+function fundAccountOf(t) {
+  t = String(t || '').normalize('NFKC');
+  if (/旧/.test(t) && /つみたて/.test(t)) return 'old_tsumitate';
+  if (/旧/.test(t) && /NISA/i.test(t)) return 'old_nisa';
+  if (/つみたて/.test(t)) return 'tsumitate';
+  if (/NISA|成長/i.test(t)) return 'growth';
+  if (/一般/.test(t)) return 'ippan';
+  return 'tokutei';
 }
 
 function guessBroker(rows) {
@@ -2667,17 +2865,22 @@ async function previewStockCsv() {
   const st = stockCsvState;
   const box = $('scPreview');
   $('scImportBtn').disabled = true;
-  if (!st.items.length) {
+  if (!st.items.length && !st.funds.length) {
     box.innerHTML = `<div class="csv-msg">${st.foundHeader
-      ? '取り込める株が見つかりませんでした。'
+      ? '取り込める株・投資信託が見つかりませんでした。'
       : '見出しの行（銘柄コード・数量・取得単価）が見つかりませんでした。保有一覧（ポートフォリオ）の CSV か確かめてください。'}</div>`;
     return;
   }
   box.innerHTML = '<div class="csv-msg ok">確かめています…</div>';
   try {
-    const res = await API.post('/holdings/import', { broker: $('scBroker').value, items: st.items, dry_run: true });
+    const broker = $('scBroker').value;
+    const [res, fres] = await Promise.all([
+      st.items.length ? API.post('/holdings/import', { broker, items: st.items, dry_run: true }) : { changes: [] },
+      st.funds.length ? API.post('/funds/import', { broker, items: st.funds, dry_run: true }) : { changes: [] },
+    ]);
     if (stockCsvState !== st) return;
     st.changes = res.changes;
+    st.fundChanges = fres.changes;
     renderStockCsvPreview();
   } catch (err) {
     if (stockCsvState === st) box.innerHTML = `<div class="csv-msg">${escHtml(err.message)}</div>`;
@@ -2695,7 +2898,9 @@ function renderStockCsvPreview() {
     ? `${fmt(x.shares)}株<br>@${fmtUnitPrice(x.avg)}${x.nisa ? `<span class="sc-nisa">うちNISA ${fmt(x.nisa)}株</span>` : ''}`
     : '—';
   const rows = [...ch].sort((a, b) => order[a.status] - order[b.status] || a.code.localeCompare(b.code));
-  let html = `<div class="csv-msg ok">${escHtml(broker)}：${st.items.length}銘柄を読みました（追加 ${count('new')}・変わる ${count('update')}・変わらない ${count('same')}）</div>`;
+  let html = st.items.length
+    ? `<div class="csv-msg ok">${escHtml(broker)}：${st.items.length}銘柄を読みました（追加 ${count('new')}・変わる ${count('update')}・変わらない ${count('same')}）</div>`
+    : `<div class="csv-msg ok">${escHtml(broker)}：株はありませんでした</div>`;
   if (st.skipped.length) {
     html += `<div class="csv-msg">取り込まない行 ${st.skipped.length}件：${escHtml(st.skipped.slice(0, 5).join('、'))}${st.skipped.length > 5 ? ' ほか' : ''}</div>`;
   }
@@ -2720,8 +2925,10 @@ function renderStockCsvPreview() {
       <td class="num-cell">${after}</td></tr>`;
   }
   html += '</tbody></table></div>';
+  html += fundCsvPreviewHtml(st, broker);
   $('scPreview').innerHTML = html;
-  $('scImportBtn').disabled = !ch.some(c => c.status === 'new' || c.status === 'update' || c.status === 'missing');
+  $('scImportBtn').disabled = !ch.some(c => c.status === 'new' || c.status === 'update' || c.status === 'missing')
+    && !fundCsvChanged(st);
 }
 
 $('scImportBtn').addEventListener('click', async () => {
@@ -2730,17 +2937,22 @@ $('scImportBtn').addEventListener('click', async () => {
   const brokerKey = $('scBroker').value;
   const remove_codes = [...document.querySelectorAll('#scPreview .sc-remove:checked')].map(i => i.dataset.code);
   const n = st.changes.filter(c => c.status === 'new' || c.status === 'update').length;
-  if (n === 0 && remove_codes.length === 0) { alert('変わる銘柄がありません'); return; }
+  const fundN = fundCsvChanged(st) ? st.funds.length : 0;
+  if (n === 0 && remove_codes.length === 0 && fundN === 0) { alert('変わる銘柄がありません'); return; }
   const parts = [];
   if (n) parts.push(`${n}銘柄を追加・更新`);
   if (remove_codes.length) parts.push(`${remove_codes.length}銘柄の${BROKER_LABELS[brokerKey]}の分を消し`);
+  if (fundN) parts.push(`投資信託を CSV の${fundN}件に置き換え`);
   if (!confirm(`${BROKER_LABELS[brokerKey]}の CSV の内容で、${parts.join('、')}ます。よろしいですか？`)) return;
   const btn = $('scImportBtn');
   btn.disabled = true;
   try {
-    const res = await API.post('/holdings/import', { broker: brokerKey, items: st.items, remove_codes });
+    const res = (n || remove_codes.length)
+      ? await API.post('/holdings/import', { broker: brokerKey, items: st.items, remove_codes })
+      : { changes: [] };
+    if (fundN) await API.post('/funds/import', { broker: brokerKey, items: st.funds });
     closeStockCsvModal();
-    await reloadHoldings();
+    await Promise.all([reloadHoldings(), reloadFunds()]);
     const errs = res.changes.filter(c => c.status === 'error');
     alert(errs.length
       ? `取り込みました。次の銘柄は取り込めませんでした：\n${errs.map(c => `${c.code} ${c.message}`).join('\n')}`
