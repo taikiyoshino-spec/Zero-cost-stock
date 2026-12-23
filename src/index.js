@@ -72,7 +72,7 @@ function cleanCompanyName(raw) {
 // 取得できなかった項目と、その理由を利用者向けの文にする。
 // src の各値は 'ok'（取得成功）、失敗理由の文字列、null（試していない）のいずれか。
 // 無配当の銘柄もあるため、配当は「配当ページ自体を取得できなかった」ときだけ問題とする。
-function collectIssues({ companyName, closingPrice }, src) {
+function collectIssues({ companyName, closingPrice }, src, opts = { name: true, dividend: true }) {
   const reason = (label, v) => `${label}: ${v === 'ok' ? '値が見つからない' : v}`;
   const issues = [];
   if (closingPrice === null) {
@@ -80,10 +80,10 @@ function collectIssues({ companyName, closingPrice }, src) {
     if (src.google !== null) parts.push(reason('Google', src.google));
     issues.push(`終値を取得できませんでした（${parts.join('、')}）`);
   }
-  if (!companyName) {
+  if (opts.name && !companyName) {
     issues.push(`会社名を取得できませんでした（${reason('Yahoo!ファイナンス', src.yahooBase)}）`);
   }
-  if (src.yahooDividend !== 'ok') {
+  if (opts.dividend && src.yahooDividend !== 'ok') {
     issues.push(`配当情報を取得できませんでした（配当ページ: ${src.yahooDividend}）`);
   }
   return issues;
@@ -91,7 +91,7 @@ function collectIssues({ companyName, closingPrice }, src) {
 
 const fetchFailReason = e => (e && e.name === 'AbortError') ? 'タイムアウト' : '通信エラー';
 
-async function scrapeStock(code) {
+async function scrapeStock(code, opts = { name: true, dividend: true }) {
   // ── Step1: Yahoo Finance グローバル JSON API（最も信頼性が高い）─────────────
   // 終値・会社名・配当利回りを JSON で取得
   let companyName = null;
@@ -132,7 +132,7 @@ async function scrapeStock(code) {
   }
 
   // ── Step2: Yahoo Finance Japan 配当ページ（配当予想・利回りの精度向上）────
-  try {
+  if (opts.dividend) try {
     const divUrl = `https://finance.yahoo.co.jp/quote/${code}.T/dividend`;
     const divRes = await fetch(divUrl, { headers: BROWSER_HEADERS });
     src.yahooDividend = divRes.ok ? 'ok' : `HTTP ${divRes.status}`;
@@ -177,7 +177,7 @@ async function scrapeStock(code) {
   }
 
   // ── Step3: Yahoo Finance Japan ベースページから日本語会社名を取得 ───────────
-  {
+  if (opts.name) {
     try {
       const baseRes = await fetch(
         `https://finance.yahoo.co.jp/quote/${code}.T`,
@@ -236,9 +236,60 @@ async function scrapeStock(code) {
     closingPrice,
     yieldValue,
     dividendPerShare,
-    issues: collectIssues({ companyName, closingPrice }, src),
+    issues: collectIssues({ companyName, closingPrice }, src, opts),
     fetchedAt: new Date().toISOString(),
+    // 保存用（stockDataWithMeta で使う）
+    raw: { companyName, dividendOk: src.yahooDividend === 'ok', src },
   };
+}
+
+// 会社名は一度取れたら取り直さない。配当予想は 1 週間に 1 回だけ取り直す（取れなければ前の値を使う）。
+// 毎回取るのは株価だけにして、取得元へのアクセスを減らす。
+const DIVIDEND_REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function stockDataWithMeta(code, env, refresh = false) {
+  let meta = null;
+  try { meta = await env.DB.prepare('SELECT * FROM stock_meta WHERE code = ?').bind(code).first(); } catch {}
+  const needName = refresh || !meta?.company_name;
+  const needDiv  = refresh || !meta?.dividend_at || Date.now() - Date.parse(meta.dividend_at) > DIVIDEND_REFRESH_MS;
+  const d = await scrapeStock(code, { name: needName, dividend: needDiv });
+  const { raw } = d;
+
+  const companyName = raw.companyName || meta?.company_name || null;
+  let dividendPerShare;
+  if (needDiv && raw.dividendOk) dividendPerShare = d.dividendPerShare;          // 取り直せた
+  else if (meta?.dividend_at)   dividendPerShare = meta.dividend_per_share;     // 前の値
+  else                           dividendPerShare = d.dividendPerShare;          // Yahoo API の実績配当
+  const yieldValue = dividendPerShare != null && d.closingPrice
+    ? dividendPerShare / d.closingPrice * 100
+    : d.yieldValue;
+
+  // 取れた分だけ保存する
+  const nameNew = needName && raw.companyName;
+  const divNew  = needDiv && raw.dividendOk;
+  if (nameNew || divNew) {
+    try {
+      await env.DB.prepare(`
+        INSERT INTO stock_meta (code, company_name, name_at, dividend_per_share, dividend_at)
+        VALUES (?1, ?2, CASE WHEN ?2 IS NULL THEN NULL ELSE ?5 END, ?3, ?4)
+        ON CONFLICT(code) DO UPDATE SET
+          company_name       = COALESCE(?2, company_name),
+          name_at            = CASE WHEN ?2 IS NULL THEN name_at ELSE ?5 END,
+          dividend_per_share = CASE WHEN ?4 IS NULL THEN dividend_per_share ELSE ?3 END,
+          dividend_at        = COALESCE(?4, dividend_at)
+      `).bind(code, nameNew ? raw.companyName : null, divNew ? (d.dividendPerShare ?? null) : null,
+               divNew ? new Date().toISOString() : null, new Date().toISOString()).run();
+    } catch {}
+  }
+
+  // 問題として出すのは、前の値も無くて表示できないものだけ
+  const issues = [];
+  if (d.closingPrice === null) issues.push(...d.issues.filter(i => i.startsWith('終値')));
+  if (!companyName) issues.push(...d.issues.filter(i => i.startsWith('会社名')));
+  if (needDiv && !raw.dividendOk && !meta?.dividend_at) issues.push(...d.issues.filter(i => i.startsWith('配当')));
+
+  return { companyName: companyName || code, closingPrice: d.closingPrice, yieldValue, dividendPerShare,
+           issues, fetchedAt: d.fetchedAt };
 }
 
 function normalize(str) {
@@ -659,7 +710,8 @@ async function handleApi(request, env, path) {
   const scrapeMatch = path.match(/^\/api\/stock-data\/(\d{4})$/);
   if (scrapeMatch && method === 'GET') {
     try {
-      const data = await scrapeStock(scrapeMatch[1]);
+      const refresh = new URL(request.url).searchParams.get('refresh') === '1';
+      const data = await stockDataWithMeta(scrapeMatch[1], env, refresh);
       return json(data);
     } catch (e) {
       return err(`データ取得エラー: ${e.message}`, 500);

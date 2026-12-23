@@ -466,7 +466,8 @@ async function reloadPurchase() {
 
 // ─── スクレイピングデータ取得 ─────────────────────────────────────────────────
 
-async function fetchScraped(code, force = false) {
+// refresh：会社名・配当予想も取り直す（ふだんは株価だけ取り、会社名・配当予想はサーバーに保存した値を使う）
+async function fetchScraped(code, force = false, refresh = false) {
   if (!force) {
     const cached = Cache.get(code);
     if (cached) { scraped[code] = cached; renderBoth(); return; }
@@ -474,7 +475,7 @@ async function fetchScraped(code, force = false) {
   loading.add(code);
   renderBoth();
   try {
-    const data = await API.get(`/stock-data/${code}`);
+    const data = await API.get(`/stock-data/${code}${refresh ? '?refresh=1' : ''}`);
     scraped[code] = data;
     // 取得に問題があった結果はキャッシュしない（次回の表示・更新で取り直す）
     if (!data.issues?.length) Cache.set(code, data);
@@ -566,7 +567,7 @@ $('notifyTestBtn').addEventListener('click', async () => {
 });
 
 $('fetchIssuesRetryBtn').addEventListener('click', () => {
-  for (const { code } of collectFetchIssues()) { Cache.clear(code); fetchScraped(code, true); }
+  for (const { code } of collectFetchIssues()) { Cache.clear(code); fetchScraped(code, true, true); }
 });
 
 /// ─── ドロワーアクションボタン生成 ─────────────────────────────────────────────
@@ -1148,7 +1149,7 @@ $('drawerActions').addEventListener('click', async e => {
   } else if (e.target.closest('.da-ref')) {
     closeDrawer();
     Cache.clear(code);
-    fetchScraped(code, true);
+    fetchScraped(code, true, true);
   } else if (e.target.closest('.da-del')) {
     const msg = HOLDING_TYPES.includes(type)
       ? 'この銘柄を資産から削除しますか？\n（売った株は削除してください。記録は残りません）'
