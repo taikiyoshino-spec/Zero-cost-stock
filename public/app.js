@@ -350,7 +350,7 @@ function switchSection(section) {
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
     $(SINGLE_PANELS[section]).classList.remove('hidden');
     if (section === 'yuutai') $('addBtn').querySelector('.label').textContent = '優待追加';
-    if (section === 'home') renderDashboard();
+    if (section === 'home') { renderDashboard(); refreshDashboardData(); }
     if (section === 'autotrade') loadAutotrade();
   }
 }
@@ -1043,6 +1043,7 @@ $('refreshAllBtn').addEventListener('click', () => {
     : ({ all: holdings, waiting: waitingStocks, achieved: achievedStocks,
          income: allParts().filter(h => h.purpose === 'income') }[currentAssetsTab]);
   for (const s of targets) { Cache.clear(s.code); fetchScraped(s.code, true); }
+  if (currentSection === 'home') refreshDashboardData();
 });
 
 // 購入検討 モーダル
@@ -2505,7 +2506,8 @@ function dashboardFigures() {
            total: stockValue + ft.value + deposit, groups };
 }
 
-let snapshotSavedToday = false;
+let snapshotSavedKey = null;   // 最後に記録したときの日付・預金・投信
+const snapshotKey = f => `${todayLocal()}|${f.deposit}|${Math.round(f.fundValue)}`;
 
 function renderDashboard() {
   if (!$('dashTotal')) return;
@@ -2562,19 +2564,19 @@ function renderDashboard() {
   if (!wait) points.push({ date: today, value: f.total });
   lineChart($('dashTrend'), points, { label: '総資産' });
 
-  if (!wait && !snapshotSavedToday && depositsLoaded && (holdings.length || depAccounts.length)) saveSnapshot(f);
+  if (!wait && snapshotSavedKey !== snapshotKey(f) && depositsLoaded && (holdings.length || depAccounts.length)) saveSnapshot(f);
 }
 
-// 株価がそろったら今日の値を 1 回だけ記録する（同じ日は上書き）
+// 株価がそろったら今日の値を記録する（同じ日は上書き）。預金・投信が変わったときは記録し直す
 async function saveSnapshot(f) {
-  snapshotSavedToday = true;
+  snapshotSavedKey = snapshotKey(f);
   const detail = { groups: f.groups,
     accounts: depAccounts.map(a => ({ id: a.id, name: a.name, balance: a.balance ?? 0 })) };
   try {
     await API.post('/snapshots', { stock_value: f.stockValue, stock_cost: f.stockCost, deposit_value: f.deposit,
                                    fund_value: Math.round(f.fundValue), fund_cost: Math.round(f.fundCost), detail });
     snapshots = await API.get('/snapshots');
-  } catch { snapshotSavedToday = false; }
+  } catch { snapshotSavedKey = null; }
 }
 
 let depositsLoaded = false;
@@ -2585,6 +2587,15 @@ async function loadDashboardData() {
   renderFunds();
   renderDashboard();
 }
+
+// 開いたままの画面でも、ほかの端末などで変わった預金・投信がホームに出るように読み直す。
+// 最初の読み込みが済むまでは何もしない。失敗したら前の表示のままにする
+function refreshDashboardData() {
+  if (depositsLoaded) loadDashboardData().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && currentSection === 'home') refreshDashboardData();
+});
 
 // ─── 投資信託 ─────────────────────────────────────────────────────────────────
 // 証券会社とはつながない。手入力か、証券会社の保有一覧 CSV（株と同じファイル）を画面の中で読む。
