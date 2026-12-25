@@ -1169,6 +1169,7 @@ const notifyDeps = { fetchPrice: fetchClosingPrice, fetchName: fetchCompanyName 
 
 const AUTH_COOKIE = 'onkabu_auth';
 const AUTH_MAX_AGE = 30 * 24 * 60 * 60; // 30日
+const AUTH_RENEW_AFTER = 24 * 60 * 60;  // 前回の発行から1日たっていたら、使ったときに期限を延ばす
 
 async function hmacHex(secret, message) {
   const enc = new TextEncoder();
@@ -1330,9 +1331,16 @@ export default {
       return redirect('/login');
     }
 
-    // ログイン中かどうかと、ログインが切れる日時（画面のヘッダーに出す）
+    // ログイン中かどうかと、ログインが切れる日時（画面のヘッダーに出す）。
+    // アプリを開くたびに呼ばれるので、ここで期限を30日先へ延ばす（延ばすのは1日1回まで）
     if (path === '/api/session' && request.method === 'GET') {
-      return json({ logged_in: true, expires_at: new Date(authExp * 1000).toISOString() });
+      const res = exp => json({ logged_in: true, expires_at: new Date(exp * 1000).toISOString() });
+      if (authExp - Date.now() / 1000 > AUTH_MAX_AGE - AUTH_RENEW_AFTER) return res(authExp);
+      const token = await makeToken(env);
+      const renewed = res(Number(token.split('.')[0]));
+      renewed.headers.set('Set-Cookie', authCookie(token));
+      renewed.headers.set('Cache-Control', 'no-store');
+      return renewed;
     }
 
     if (path.startsWith('/api/')) {

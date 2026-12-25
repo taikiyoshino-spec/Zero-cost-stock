@@ -2985,7 +2985,7 @@ loadDashboardData().catch(err => {
 
 let loginExpiresAt = null;
 
-(async function loadSession() {
+async function loadSession() {
   try {
     const s = await API.get('/session');
     loginExpiresAt = new Date(s.expires_at);
@@ -2993,7 +2993,14 @@ let loginExpiresAt = null;
     document.getElementById('loginChip').title =
       `ログイン中（${d.getMonth() + 1}月${d.getDate()}日まで有効）。押すとログアウト`;
   } catch { /* 401 のときは API がログイン画面へ移す */ }
-})();
+}
+loadSession();
+
+// 開いたままのアプリに戻ってきたときも、1日以上たっていればログインの期限を延ばす
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !loginExpiresAt) return;
+  if (loginExpiresAt - Date.now() < 29 * 24 * 60 * 60 * 1000) loadSession();
+});
 
 document.getElementById('logoutForm').addEventListener('submit', e => {
   const d = loginExpiresAt;
